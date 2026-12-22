@@ -1,0 +1,228 @@
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { expect, test } from "@playwright/test";
+
+const bundle = readFileSync(new URL("../dist/pocket.js", import.meta.url), "utf8");
+const user = (displayName) => ({ user: { displayName } });
+const project = { key: "EX" };
+const repository = { slug: "demo", name: "Demo", project };
+const last = (values) => ({ values, isLastPage: true });
+const file = (name) => ({ toString: name });
+const pr = {
+  id: 7,
+  title: "Add <img src=x onerror=alert(1)> support",
+  description: "First line\nsecond line",
+  state: "OPEN",
+  updatedDate: Date.now() - 3600000,
+  author: user("Example Author"),
+  reviewers: [{ ...user("Example Reviewer"), status: "APPROVED" }],
+  fromRef: { displayId: "feature/x", latestCommit: "abc" },
+  toRef: { displayId: "main", repository },
+  properties: { commentCount: 2, openTaskCount: 1 },
+};
+const comment = {
+  id: 1,
+  text: "Please rename",
+  author: { displayName: "Example Reviewer" },
+  createdDate: Date.now(),
+};
+const line = { source: 0, destination: 1, line: "hello", commentIds: [1] };
+const hunk = { sourceLine: 1, sourceSpan: 0, destinationLine: 1, destinationSpan: 1 };
+const repo = "/rest/api/latest/projects/EX/repos/demo";
+const base = `${repo}/pull-requests/7`;
+const answers = {
+  "/rest/api/latest/dashboard/pull-requests": last([pr]),
+  "/rest/api/latest/profile/recent/repos": last([repository]),
+  "/rest/api/latest/repos": last([repository]),
+  "/rest/build-status/latest/commits/stats/abc": { successful: 1 },
+  "/rest/search/latest/search": {
+    code: last([
+      {
+        file: "src/new.txt",
+        repository,
+        hitContexts: [[{ line: 1, text: "say &lt;b&gt; <em>hello</em>" }]],
+      },
+    ]),
+  },
+  [`${repo}/branches`]: last([
+    {
+      id: "refs/heads/feature/x",
+      displayId: "feature/x",
+      metadata: { "p:outgoing-pull-request-metadata": { pullRequest: { id: 7 } } },
+    },
+  ]),
+  [`${repo}/browse/`]: { children: last([{ type: "DIRECTORY", path: file("src") }]) },
+  [`${repo}/browse/src`]: { children: last([{ type: "FILE", path: file("new.txt") }]) },
+  [`${repo}/browse/src/new.txt`]: { lines: [{ text: "file content" }], isLastPage: true },
+  [`${repo}/pull-requests`]: last([pr]),
+  [base]: pr,
+  [`${base}/changes`]: last([
+    { path: file("src/new.txt"), srcPath: file("src/old.txt"), type: "MOVE" },
+    { path: file("z.txt"), type: "ADD" },
+  ]),
+  [`${base}/activities`]: last([
+    {
+      action: "COMMENTED",
+      commentAction: "ADDED",
+      comment,
+      commentAnchor: { path: "src/new.txt", line: 1 },
+    },
+  ]),
+  [`${base}/diff/src/new.txt`]: {
+    diffs: [
+      {
+        lineComments: [comment],
+        hunks: [{ ...hunk, segments: [{ type: "ADDED", lines: [line] }] }],
+      },
+    ],
+  },
+  [`${base}/diff/z.txt`]: { diffs: [{ binary: true }] },
+};
+
+// A stand-in server with a strict CSP and a page of its own, which must never run.
+const it = test.extend({
+  server: async ({ page }, use) => {
+    const state = { seen: [], signedOut: null, missing: new Set() };
+    const server = createServer((request, response) => {
+      const url = new URL(request.url, "http://localhost");
+      state.seen.push(`${request.method} ${url.pathname}${url.search}`);
+      const json = (status, body) => {
+        response.writeHead(status, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(body));
+      };
+      if (url.pathname.startsWith("/rest/")) {
+        if (state.signedOut === 302) {
+          response.writeHead(302, {
+            Location: `http://localhost:${server.address().port}/authorize`,
+          });
+          return response.end();
+        }
+        if (state.signedOut) return json(state.signedOut, {});
+        const answer = answers[url.pathname];
+        return answer && !state.missing.has(url.pathname) ? json(200, answer) : json(404, {});
+      }
+      if (url.pathname === "/original.js") {
+        response.writeHead(200, { "Content-Type": "text/javascript" });
+        return response.end("window.originalRan = true;");
+      }
+      response.writeHead(200, {
+        "Content-Type": "text/html",
+        "Content-Security-Policy": "default-src 'self'; style-src 'self'; script-src 'self'",
+      });
+      response.end(`<!doctype html><title>x</title><h1>Original page</h1>
+        <script src="/original.js"></script>`);
+    });
+    await new Promise((resolve) => server.listen(0, resolve));
+    const { port } = server.address();
+    state.origin = `http://127.0.0.1:${port}`;
+    state.other = `http://localhost:${port}`;
+    await page.addInitScript(bundle.replace('"__POCKET_ORIGIN__"', JSON.stringify(state.origin)));
+    // The app stops the original page, so its load event never comes.
+    state.open = (hash = "") =>
+      page.goto(`${state.origin}/dashboard${hash}`, { waitUntil: "commit" });
+    await use(state);
+    server.closeAllConnections();
+    server.close();
+  },
+});
+
+it("inbox, pull request and diff", async ({ page, server }) => {
+  const dialogs = [];
+  page.on("dialog", (dialog) => dialogs.push(dialog.message()));
+  await server.open();
+  await expect(page.getByText(pr.title)).toBeVisible();
+  await expect(page.getByText("Build passed")).toBeVisible();
+  await expect(page.getByText("Original page")).toHaveCount(0);
+  // Chromium may still preload the script. It must not run.
+  expect(await page.evaluate(() => window.originalRan)).toBeUndefined();
+  // An engine that holds back painting also holds back animation frames.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  // The style has to survive the CSP.
+  await expect(page.locator("a.item")).toHaveCSS("padding-left", "16px");
+
+  await page.getByText(pr.title).click();
+  await expect(page.getByText("✓ Approved")).toBeVisible();
+  await page.getByRole("link", { name: "src/new.txt move from src/old.txt" }).click();
+  await expect(page.getByText("+ hello")).toBeVisible();
+  await expect(page.getByText("Please rename")).toBeVisible();
+  expect(server.seen.some((s) => s.includes("srcPath=src%2Fold.txt"))).toBe(true);
+  await page.getByRole("link", { name: "Next file" }).click();
+  await expect(page.getByText("Binary file")).toBeVisible();
+
+  await page.goBack({ waitUntil: "commit" });
+  await expect(page.getByText("+ hello")).toBeVisible();
+  await page.goBack({ waitUntil: "commit" });
+  await expect(page.getByText("✓ Approved")).toBeVisible();
+
+  expect(dialogs).toEqual([]);
+  expect(server.seen.filter((s) => !s.startsWith("GET "))).toEqual([]);
+});
+
+it("repository, branches and files", async ({ page, server }) => {
+  await server.open();
+  await page.getByRole("link", { name: "Repositories" }).click();
+  await page.getByRole("link", { name: "Demo EX" }).click();
+  await expect(page.getByRole("link", { name: "#7" })).toBeVisible();
+  await page.getByLabel("Find a branch").fill("fea");
+  await expect.poll(() => server.seen.some((s) => s.includes("filterText=fea"))).toBe(true);
+  await page.getByRole("link", { name: "feature/x" }).click();
+  await page.getByRole("link", { name: "src/" }).click();
+  await page.getByRole("link", { name: "new.txt" }).click();
+  await expect(page.getByText("file content")).toBeVisible();
+  expect(server.seen.at(-1)).toContain("at=refs%2Fheads%2Ffeature%2Fx");
+});
+
+it("search shows hits as text and keeps them for the way back", async ({ page, server }) => {
+  await server.open("#/search");
+  await page.getByLabel("Search repositories and code").fill("hello");
+  await expect(page.locator("mark")).toHaveText("hello");
+  await expect(page.getByText("say <b> hello")).toBeVisible();
+  await page.getByRole("link", { name: /src\/new.txt/ }).click();
+  await expect(page.getByText("file content")).toBeVisible();
+  await page.goBack({ waitUntil: "commit" });
+  await expect(page.locator("mark")).toHaveText("hello");
+  // The search query is the only thing ever sent.
+  const sent = server.seen.filter((s) => !s.startsWith("GET "));
+  expect(new Set(sent)).toEqual(new Set(["POST /rest/search/latest/search"]));
+});
+
+it("a server without code search still finds repositories", async ({ page, server }) => {
+  server.missing.add("/rest/search/latest/search");
+  await server.open("#/search?q=demo");
+  await expect(page.getByText("Code search is not available")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Demo EX" })).toBeVisible();
+});
+
+it("a page that is not the dashboard is left alone", async ({ page, server }) => {
+  for (const url of [`${server.origin}/login`, `${server.other}/dashboard`]) {
+    await page.goto(url);
+    await expect(page.getByText("Original page")).toBeVisible();
+    expect(await page.evaluate(() => window.originalRan)).toBe(true);
+  }
+});
+
+for (const scheme of ["dark", "light"]) {
+  it(`${scheme} mode follows the phone`, async ({ page, server }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await server.open();
+    const colour = scheme === "dark" ? "rgb(23, 28, 34)" : "rgb(255, 255, 255)";
+    await expect(page.locator("a.item")).toHaveCSS("background-color", colour);
+  });
+}
+
+for (const [name, status] of [
+  ["a 401", 401],
+  ["a redirect to a sign-in proxy", 302],
+]) {
+  it(`${name} leads to the login page, and a second one does not loop`, async ({
+    page,
+    server,
+  }) => {
+    server.signedOut = status;
+    await server.open();
+    await page.waitForURL(`${server.origin}/login?next=/dashboard`);
+    await server.open();
+    await expect(page.getByText("Signing in did not work.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Change server" })).toBeVisible();
+  });
+}

@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as core from "../src/core.mjs";
+
+const at = (href) => new URL(href);
+
+test("takes over the dashboard of the chosen server only", () => {
+  const origin = "https://git.example.com";
+  assert.equal(core.contextOf(at(`${origin}/dashboard`), origin), "");
+  assert.equal(core.contextOf(at(`${origin}/bitbucket/dashboard/`), origin), "/bitbucket");
+  assert.equal(core.contextOf(at(`${origin}/login?next=/dashboard`), origin), null);
+  assert.equal(core.contextOf(at("https://sso.example.org/dashboard"), origin), null);
+});
+
+test("routes survive a round trip, also with awkward names", () => {
+  const pr = { project: "~example", repo: "a.b", id: "7" };
+  assert.deepEqual(core.parseRoute(core.prHash(pr)), { view: "pr", ...pr });
+  const path = "src/a b/100%#?.txt";
+  assert.deepEqual(core.parseRoute(core.prHash(pr, path)), {
+    view: "diff",
+    ...pr,
+    path,
+  });
+});
+
+test("anything that is not a route lands in the inbox", () => {
+  for (const hash of ["", "#/", "#/pr/A/b", "#/pr/A/b/x", "#/pr/A/b/1/%E0%A4%A"]) {
+    assert.deepEqual(core.parseRoute(hash), { view: "inbox", tab: "review" });
+  }
+  assert.equal(core.parseRoute("#/mine").tab, "mine");
+  assert.equal(core.parseRoute("#/repos").view, "repos");
+  assert.equal(core.parseRoute("#/search?q=a%20b").query, "a b");
+  assert.equal(core.parseRoute("#/search").query, "");
+  assert.equal(core.parseRoute("#/other/A/b").view, "inbox");
+});
+
+test("one failed build outranks everything else", () => {
+  assert.equal(core.buildState({ successful: 3, failed: 1, inProgress: 1 }), "failed");
+  assert.equal(core.buildState({ successful: 3, cancelled: 1 }), "failed");
+  assert.equal(core.buildState({ successful: 3, inProgress: 1 }), "running");
+  assert.equal(core.buildState({ successful: 3, unknown: 1 }), "unknown");
+  assert.equal(core.buildState({ successful: 3 }), "passed");
+  assert.equal(core.buildState({}), "none");
+  assert.equal(core.buildState(null), "unknown");
+});
+
+test("ages", () => {
+  const minute = 60000;
+  assert.equal(core.ago(10, 5), "now");
+  assert.equal(core.ago(0, 59 * minute), "59 min");
+  assert.equal(core.ago(0, 60 * minute), "1 h");
+  assert.equal(core.ago(0, 49 * 60 * minute), "2 d");
+});
+
+test("a rename keeps its old name, a plain edit has none", () => {
+  const path = (value) => ({ toString: value });
+  assert.deepEqual(core.changeOf({ path: path("b"), srcPath: path("a"), type: "MOVE" }), {
+    path: "b",
+    from: "a",
+    type: "MOVE",
+  });
+  assert.equal(core.changeOf({ path: path("b"), srcPath: path("b"), type: "MODIFY" }).from, null);
+  assert.equal(core.changeOf({ path: "b", type: "ADD" }).from, null);
+});
+
+test("diff rows number only the side a line exists on", () => {
+  const line = (source, destination, text) => ({
+    source,
+    destination,
+    line: text,
+  });
+  const rows = core.diffRows({
+    hunks: [
+      {
+        sourceLine: 1,
+        sourceSpan: 2,
+        destinationLine: 1,
+        destinationSpan: 2,
+        segments: [
+          { type: "CONTEXT", lines: [line(1, 1, "same")] },
+          { type: "REMOVED", lines: [line(2, 2, "old")] },
+          { type: "ADDED", lines: [{ ...line(2, 2, "new"), commentIds: [5] }] },
+        ],
+      },
+    ],
+  });
+  assert.equal(rows[0].text, "@@ -1,2 +1,2 @@");
+  assert.deepEqual(
+    rows.slice(1).map((r) => [r.kind, r.oldNo, r.newNo, r.commentIds]),
+    [
+      ["ctx", 1, 1, []],
+      ["del", 2, null, []],
+      ["add", null, 2, [5]],
+    ],
+  );
+  assert.deepEqual(core.diffRows({}), []);
+});
+
+test("a reply shows inside its thread and not as a second one", () => {
+  const reply = { id: 2, text: "reply" };
+  const added = (comment, commentAnchor) => ({
+    action: "COMMENTED",
+    commentAction: "ADDED",
+    comment,
+    commentAnchor,
+  });
+  const threads = core.threadsOf([
+    added(reply),
+    added({ id: 1, text: "root", comments: [reply] }, { path: "a.txt", line: 3 }),
+    { action: "APPROVED" },
+  ]);
+  assert.equal(threads.length, 1);
+  assert.equal(threads[0].where, "a.txt");
+  assert.deepEqual(
+    threads[0].comments.map((c) => [c.id, c.depth]),
+    [
+      [1, 0],
+      [2, 1],
+    ],
+  );
+});
+
+test("api paths escape every part", () => {
+  assert.equal(
+    core.prApi({ project: "~x", repo: "a/b", id: "1" }),
+    "/rest/api/latest/projects/~x/repos/a%2Fb/pull-requests/1",
+  );
+  const pr = {
+    id: 4,
+    toRef: { repository: { slug: "r", project: { key: "P" } } },
+  };
+  assert.deepEqual(core.refOf(pr), { project: "P", repo: "r", id: "4" });
+});
+
+test("a repository route keeps tab, path and branch", () => {
+  const ref = { project: "EX", repo: "demo" };
+  const at = "refs/heads/feature/a&b";
+  assert.deepEqual(core.parseRoute(core.repoHash(ref)), {
+    view: "repo",
+    ...ref,
+    tab: "branches",
+    path: "",
+    at: null,
+  });
+  assert.deepEqual(core.parseRoute(core.repoHash(ref, "files", "src/a?.txt", at)), {
+    view: "repo",
+    ...ref,
+    tab: "files",
+    path: "src/a?.txt",
+    at,
+  });
+});
+
+test("branch facts are optional", () => {
+  assert.deepEqual(core.branchOf({ id: "refs/heads/x", displayId: "x" }), {
+    name: "x",
+    ref: "refs/heads/x",
+    isDefault: false,
+    time: null,
+    distance: null,
+    build: "none",
+    pr: null,
+  });
+  const metadata = {
+    "p:ahead-behind-metadata-provider": { ahead: 2, behind: 1 },
+    "p:build-status-metadata": { failed: 1 },
+    "p:latest-commit-metadata": { committerTimestamp: 5 },
+    "p:outgoing-pull-request-metadata": { pullRequest: { id: 9 } },
+  };
+  const branch = core.branchOf({ id: "a", displayId: "a", isDefault: true, metadata });
+  assert.equal(branch.distance, "2 ahead, 1 behind");
+  assert.deepEqual(
+    [branch.build, branch.time, branch.pr, branch.isDefault],
+    ["failed", 5, 9, true],
+  );
+});
+
+test("search hits become plain text", () => {
+  assert.deepEqual(core.hitPieces("a &lt;b&gt; <em>re&amp;try</em>&#x27;&#39;&bogus;&#x110000;"), [
+    { text: "a <b> ", hit: false },
+    { text: "re&try", hit: true },
+    { text: "''&bogus;&#x110000;", hit: false },
+  ]);
+});

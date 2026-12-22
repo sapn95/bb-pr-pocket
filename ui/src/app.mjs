@@ -1,0 +1,658 @@
+import {
+  ago,
+  branchOf,
+  buildState,
+  changeOf,
+  contextOf,
+  diffRows,
+  encodePath,
+  flattenComment,
+  hitPieces,
+  parseRoute,
+  prApi,
+  prHash,
+  refOf,
+  repoApi,
+  repoHash,
+  threadsOf,
+} from "./core.mjs";
+
+// The app that injects this script replaces the placeholder with the origin the
+// user typed in. On any other origin, such as a sign-in page, nothing happens.
+const context = contextOf(location, "__POCKET_ORIGIN__");
+if (context !== null && window.top === window) start();
+
+function start() {
+  const PAGE_LIMIT = 100;
+  const MAX_PAGES = 10;
+  const LOGIN_RETRY_MS = 15000;
+  const CSS = `
+    :host { all: initial; display: block; min-height: 100vh; min-height: 100dvh; color-scheme: light dark;
+      --bg: light-dark(#f3f5f7, #0f1317); --card: light-dark(#fff, #171c22); --fg: light-dark(#16191d, #e6eaee);
+      --dim: light-dark(#55606b, #9aa6b2); --line: light-dark(#d9dee4, #2a323b); --edge: light-dark(#87929e, #6b7785);
+      --link: light-dark(#0b57d0, #7db1ff); --good: light-dark(#1a6b45, #6fd19c); --bad: light-dark(#a8370a, #ff9b73);
+      --add: light-dark(#dff3e6, #16361f); --del: light-dark(#fbe3da, #472519); --mark: light-dark(#ffe08a, #6b5200);
+      background: var(--bg); color: var(--fg); font: 16px/1.4 system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+    * { box-sizing: border-box; }
+    .top { position: sticky; top: 0; z-index: 2; background: var(--card); }
+    header { display: flex; align-items: center; gap: 4px; min-height: 60px; padding: 0 6px 0 16px; border-bottom: 1px solid var(--line); }
+    header.sub { padding-left: 6px; } header > div { flex: 1; min-width: 0; }
+    h1 { margin: 0; font-size: 20px; line-height: 1.3; } .sub h1 { font-size: 17px; }
+    h1, header .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    h2 { margin: 0; padding: 14px 16px 6px; font-size: 13px; color: var(--dim); }
+    svg { display: block; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    a { color: var(--link); } :focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+    .icon { display: flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--link); cursor: pointer; }
+    .btn { display: inline-flex; align-items: center; min-height: 48px; margin: 4px 8px 4px 0; padding: 0 16px; border: 1px solid var(--edge); border-radius: 6px; color: var(--fg); text-decoration: none; }
+    .seg { display: flex; border-bottom: 1px solid var(--line); }
+    .seg a { display: flex; flex: 1; align-items: center; justify-content: center; min-height: 46px; border-bottom: 3px solid transparent; color: var(--dim); font-size: 15px; text-decoration: none; }
+    .seg a[aria-current] { border-color: var(--link); color: var(--fg); font-weight: 600; }
+    .tabs { position: fixed; right: 0; bottom: 0; left: 0; z-index: 2; display: flex; padding-bottom: env(safe-area-inset-bottom); background: var(--card); border-top: 1px solid var(--line); }
+    .tabs a, .tabs span { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 56px; color: var(--dim); font-size: 12px; text-decoration: none; }
+    .tabs a[aria-current] { color: var(--link); font-weight: 600; } .tabs.step a, .tabs.step span { font-size: 15px; } .tabs.step a { color: var(--link); }
+    main { max-width: 900px; margin: 0 auto; padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+    .field { padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); } label { display: block; margin-bottom: 4px; color: var(--dim); font-size: 13px; }
+    input { width: 100%; height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 6px; background: var(--card); color: var(--fg); font: inherit; }
+    .item { display: block; padding: 11px 16px; background: var(--card); border-bottom: 1px solid var(--line); color: var(--fg); text-decoration: none; overflow-wrap: anywhere; }
+    .title { font-weight: 600; } .mono { font-family: ui-monospace, Menlo, monospace; } .title.mono { font-size: 15px; font-weight: 500; }
+    .dim { color: var(--dim); font-size: 13px; } .meta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; }
+    .text { margin-top: 8px; font-size: 15px; white-space: pre-wrap; } .msg { margin: 0; padding: 16px; color: var(--dim); }
+    .good { color: var(--good); font-weight: 600; } .bad { color: var(--bad); font-weight: 600; }
+    .hit { margin-top: 6px; padding: 6px 8px; overflow: hidden; background: var(--bg); border-radius: 4px; font-size: 13px; text-overflow: ellipsis; white-space: pre; }
+    mark { background: var(--mark); color: inherit; }
+    .code { overflow-x: auto; background: var(--card); border-bottom: 1px solid var(--line); font: 13px/1.7 ui-monospace, Menlo, monospace; }
+    .lines { min-width: max-content; } .ln { display: flex; white-space: pre; tab-size: 4; }
+    .no { flex: none; width: 5ch; padding-right: 1ch; color: var(--dim); text-align: right; user-select: none; -webkit-user-select: none; }
+    .add { background: var(--add); } .del { background: var(--del); } .hunk { padding: 6px 12px; color: var(--dim); }
+    .note { position: sticky; left: 12px; width: min(calc(100vw - 24px), 640px); margin: 6px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 14px/1.45 system-ui, sans-serif; white-space: normal; overflow-wrap: anywhere; }
+    .note .text, .item .text { font-size: 14px; margin-top: 2px; } .reply { margin: 8px 0 0 12px; }
+  `;
+
+  // Replace Bitbucket's own page before it loads its scripts. Not with window.stop():
+  // Chromium then waits for a body that never comes and paints nothing at all.
+  document.open();
+  document.write("<!doctype html><html><head></head><body></body></html>");
+  document.close();
+  const { head, body } = document;
+  const viewport = document.createElement("meta");
+  viewport.name = "viewport";
+  viewport.content = "width=device-width, initial-scale=1, viewport-fit=cover";
+  head.append(viewport);
+  document.title = "Bitbucket Pocket";
+  body.style.margin = "0";
+  const mount = document.createElement("div");
+  body.append(mount);
+  const root = mount.attachShadow({ mode: "open" });
+  // A constructed sheet, because the server's CSP may forbid <style> elements.
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(CSS);
+  root.adoptedStyleSheets = [sheet];
+
+  /** Builds an element. Server text only ever becomes a text node, never markup. */
+  function h(tag, props, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props ?? {})) {
+      if (key === "onclick") node.addEventListener("click", value);
+      else if (value !== null && value !== undefined) node.setAttribute(key, value);
+    }
+    node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== ""));
+    return node;
+  }
+
+  class SignedOut extends Error {}
+
+  /** The only way to the server. It reads: the one body it can send is a search query. */
+  async function get(path, query) {
+    const response = await fetch(context + path, {
+      method: query ? "POST" : "GET",
+      body: query && JSON.stringify(query),
+      credentials: "same-origin",
+      headers: { Accept: "application/json", ...(query && { "Content-Type": "application/json" }) },
+      // A sign-in proxy answers with a redirect to another origin.
+      redirect: "manual",
+    });
+    if (response.type === "opaqueredirect" || response.status === 401) throw new SignedOut();
+    if (!response.ok) {
+      const detail = await response.json().catch(() => null);
+      throw new Error(detail?.errors?.[0]?.message ?? `The server answered ${response.status}.`);
+    }
+    return response.json();
+  }
+
+  async function getAll(path) {
+    const values = [];
+    let next = 0;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const join = path.includes("?") ? "&" : "?";
+      const data = await get(`${path}${join}limit=${PAGE_LIMIT}&start=${next}`);
+      values.push(...data.values);
+      if (data.isLastPage || data.nextPageStart == null) return { values, complete: true };
+      next = data.nextPageStart;
+    }
+    return { values, complete: false };
+  }
+
+  const getBuild = (pr) =>
+    get(
+      `/rest/build-status/latest/commits/stats/${encodeURIComponent(pr.fromRef.latestCommit)}`,
+    ).then(buildState, () => "unknown");
+
+  function signIn() {
+    const key = "pocket-sign-in";
+    const last = Number(sessionStorage.getItem(key) ?? 0);
+    if (Date.now() - last < LOGIN_RETRY_MS) return false;
+    sessionStorage.setItem(key, String(Date.now()));
+    location.assign(`${context}/login?next=/dashboard`);
+    return true;
+  }
+
+  const ICONS = {
+    pr: "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0M6 9v6M18 15V9a3 3 0 0 0-3-3h-3",
+    repo: "M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+    find: "M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0M20 20l-4-4",
+    back: "M15 5l-7 7 7 7",
+    reload: "M20 11a8 8 0 1 0-2 6M20 5v6h-6",
+  };
+  function icon(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", ICONS[name]);
+    svg.append(path);
+    return svg;
+  }
+
+  const span = (text, tone) => h("span", { class: tone }, text);
+  const message = (text) => h("p", { class: "msg" }, text);
+  const age = (time) => (time ? span(ago(time, Date.now())) : null);
+  const incomplete = (list) =>
+    list.complete ? null : message(`Only the first ${list.values.length} are shown.`);
+  const BUILD = {
+    passed: ["good", "✓ Build passed"],
+    failed: ["bad", "✗ Build failed"],
+    running: [null, "… Build running"],
+    none: [null, "No build"],
+    unknown: [null, "Build unknown"],
+  };
+  const buildBadge = (state) => span(BUILD[state][1], BUILD[state][0]);
+
+  function item({ title, href, sub, meta, mono }, ...more) {
+    return h(
+      href ? "a" : "div",
+      { class: "item", href },
+      h("div", { class: mono ? "title mono" : "title" }, title),
+      sub ? h("div", { class: "dim mono" }, sub) : null,
+      meta ? h("div", { class: "dim meta" }, meta) : null,
+      ...more,
+    );
+  }
+
+  const top = ({ title, sub, back }, tabs) =>
+    h(
+      "div",
+      { class: "top" },
+      h(
+        "header",
+        { class: back ? "sub" : null },
+        back ? h("a", { class: "icon", href: back, "aria-label": "Back" }, icon("back")) : null,
+        h("div", null, h("h1", null, title), sub ? h("div", { class: "dim mono" }, sub) : null),
+        h(
+          "button",
+          { class: "icon", onclick: () => render(), "aria-label": "Reload" },
+          icon("reload"),
+        ),
+      ),
+      tabs
+        ? h(
+            "nav",
+            { class: "seg", "aria-label": "Section" },
+            tabs.map(([label, href, on]) =>
+              h("a", { href, "aria-current": on ? "page" : null }, label),
+            ),
+          )
+        : null,
+    );
+
+  const tabBar = (on) =>
+    h(
+      "nav",
+      { class: "tabs", "aria-label": "Main" },
+      [
+        ["pr", "Pull requests", "#/review"],
+        ["repo", "Repositories", "#/repos"],
+        ["find", "Search", "#/search"],
+      ].map(([key, label, href]) =>
+        h("a", { href, "aria-current": key === on ? "page" : null }, icon(key), span(label)),
+      ),
+    );
+
+  /** A text field with a list under it that follows what is typed. */
+  function finder({ label, value = "", load }) {
+    const input = h("input", {
+      id: "finder",
+      type: "search",
+      autocapitalize: "none",
+      autocorrect: "off",
+    });
+    input.value = value;
+    const list = h("div", { "aria-live": "polite" });
+    let turn = 0;
+    let timer;
+    async function update() {
+      const mine = ++turn;
+      let nodes;
+      try {
+        nodes = await load(input.value.trim());
+      } catch (error) {
+        if (error instanceof SignedOut && signIn()) return;
+        nodes = [message(`That did not work: ${error.message}`)];
+      }
+      if (mine === turn) list.replaceChildren(...nodes.flat(2).filter(Boolean));
+    }
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(update, 300);
+    });
+    return update().then(() => [
+      h("div", { class: "field" }, h("label", { for: "finder" }, label), input),
+      list,
+    ]);
+  }
+
+  function prItem(pr) {
+    const ref = refOf(pr);
+    const badge = span("Build …");
+    getBuild(pr).then((state) => badge.replaceWith(buildBadge(state)));
+    const { commentCount = 0, openTaskCount = 0 } = pr.properties ?? {};
+    return item({
+      title: pr.title,
+      href: prHash(ref),
+      sub: `${ref.project}/${ref.repo} #${ref.id}`,
+      meta: [
+        span(pr.author.user.displayName),
+        age(pr.updatedDate),
+        badge,
+        pr.draft ? span("Draft") : null,
+        commentCount ? span(`${commentCount} comments`) : null,
+        openTaskCount ? span(`${openTaskCount} open tasks`, "bad") : null,
+      ],
+    });
+  }
+
+  async function inbox(route) {
+    const mine = route.tab === "mine";
+    const list = await getAll(
+      `/rest/api/latest/dashboard/pull-requests?state=OPEN&order=NEWEST&role=${mine ? "AUTHOR" : "REVIEWER"}`,
+    );
+    return [
+      top({ title: "Pull requests" }, [
+        ["To review", "#/review", !mine],
+        ["Mine", "#/mine", mine],
+      ]),
+      h(
+        "main",
+        null,
+        list.values.length ? list.values.map(prItem) : message("Nothing open here."),
+        incomplete(list),
+      ),
+      tabBar("pr"),
+    ];
+  }
+
+  const commentView = (comment) =>
+    h(
+      "div",
+      { class: comment.depth ? "reply" : null },
+      h(
+        "div",
+        { class: "dim" },
+        `${comment.author.displayName} · ${ago(comment.createdDate, Date.now())}`,
+        comment.severity === "BLOCKER"
+          ? ` · Task ${comment.state === "RESOLVED" ? "done" : "open"}`
+          : "",
+      ),
+      h("div", { class: "text" }, comment.text),
+    );
+
+  async function pullRequest(route) {
+    const api = prApi(route);
+    const [pr, changes, activities] = await Promise.all([
+      get(api),
+      getAll(`${api}/changes`),
+      getAll(`${api}/activities`),
+    ]);
+    const build = await getBuild(pr);
+    const threads = threadsOf(activities.values);
+    const STATUS = { APPROVED: ["good", "✓ Approved"], NEEDS_WORK: ["bad", "Needs work"] };
+    return [
+      top({
+        title: pr.title,
+        sub: `${route.project}/${route.repo} #${route.id}`,
+        back: "#/review",
+      }),
+      h(
+        "main",
+        null,
+        item(
+          {
+            title: `${pr.fromRef.displayId} → ${pr.toRef.displayId}`,
+            mono: true,
+            meta: [
+              span(pr.author.user.displayName),
+              age(pr.updatedDate),
+              span(pr.draft ? "Draft" : pr.state.toLowerCase()),
+              buildBadge(build),
+            ],
+          },
+          pr.description ? h("div", { class: "text" }, pr.description) : null,
+        ),
+        h("h2", null, `Files (${changes.values.length})`),
+        changes.values.map(changeOf).map((change) =>
+          item({
+            title: change.path,
+            href: prHash(route, change.path),
+            mono: true,
+            meta: [
+              span(change.type.toLowerCase()),
+              change.from ? span(`from ${change.from}`) : null,
+            ],
+          }),
+        ),
+        incomplete(changes),
+        h("h2", null, `Reviewers (${pr.reviewers.length})`),
+        pr.reviewers.map((reviewer) => {
+          const [tone, label] = STATUS[reviewer.status] ?? [null, "Not reviewed yet"];
+          return item({ title: reviewer.user.displayName, meta: [span(label, tone)] });
+        }),
+        h("h2", null, `Comments (${threads.length})`),
+        threads.map((thread) =>
+          h(
+            "div",
+            { class: "item" },
+            thread.where
+              ? h(
+                  "a",
+                  { class: "mono dim", href: prHash(route, thread.where) },
+                  thread.line ? `${thread.where}:${thread.line}` : thread.where,
+                )
+              : null,
+            thread.comments.map(commentView),
+          ),
+        ),
+        incomplete(activities),
+      ),
+      tabBar("pr"),
+    ];
+  }
+
+  const codeLine = (kind, no, text) =>
+    h("div", { class: `ln ${kind}` }, h("span", { class: "no" }, String(no)), span(text));
+  const codeBox = (rows) => h("div", { class: "code" }, h("div", { class: "lines" }, rows));
+
+  async function fileDiff(route) {
+    const changes = (await getAll(`${prApi(route)}/changes`)).values.map(changeOf);
+    const index = changes.findIndex((change) => change.path === route.path);
+    // Without the old name a rename reads as a new file.
+    const from = changes[index]?.from;
+    const query = `contextLines=5${from ? `&srcPath=${encodeURIComponent(from)}` : ""}`;
+    const data = await get(`${prApi(route)}/diff/${encodePath(route.path)}?${query}`);
+    const parts = data.diffs.map((diff) => {
+      if (diff.binary) return message("Binary file, no preview.");
+      const notes = new Map((diff.lineComments ?? []).map((comment) => [comment.id, comment]));
+      const rows = diffRows(diff).map((row) => {
+        if (row.kind === "hunk") return h("div", { class: "hunk" }, row.text);
+        const sign = { add: "+", del: "-", ctx: " " }[row.kind];
+        return [
+          codeLine(row.kind, row.newNo ?? row.oldNo, `${sign} ${row.text}`),
+          ...row.commentIds
+            .filter((id) => notes.has(id))
+            .map((id) =>
+              h("div", { class: "note" }, flattenComment(notes.get(id)).map(commentView)),
+            ),
+        ];
+      });
+      return [
+        rows.length ? codeBox(rows.flat()) : message("No line changes."),
+        diff.truncated || data.truncated ? message("The server cut this diff short.") : null,
+      ];
+    });
+    const step = (label, change) =>
+      change ? h("a", { href: prHash(route, change.path) }, label) : span(label);
+    return [
+      top({ title: route.path.split("/").pop(), sub: route.path, back: prHash(route) }),
+      h("main", null, parts.flat()),
+      h(
+        "nav",
+        { class: "tabs step", "aria-label": "Files" },
+        step("Previous", changes[index - 1]),
+        span(index < 0 ? "" : `File ${index + 1} of ${changes.length}`),
+        step("Next file", index < 0 ? null : changes[index + 1]),
+      ),
+    ];
+  }
+
+  const repoItem = (repo) =>
+    item({
+      title: repo.name,
+      href: repoHash({ project: repo.project.key, repo: repo.slug }),
+      sub: repo.project.key,
+    });
+  const findRepos = (name) =>
+    get(`/rest/api/latest/repos?limit=25&name=${encodeURIComponent(name)}`);
+
+  async function repos() {
+    const found = await finder({
+      label: "Find a repository",
+      load: async (name) => {
+        const list = await (name
+          ? findRepos(name)
+          : get("/rest/api/latest/profile/recent/repos?limit=25"));
+        return [
+          name ? null : h("h2", null, "Recent"),
+          list.values.length ? list.values.map(repoItem) : message("No repository found."),
+          name && !list.isLastPage ? message("There are more. Type a longer name.") : null,
+        ];
+      },
+    });
+    return [top({ title: "Repositories" }), h("main", null, found), tabBar("repo")];
+  }
+
+  function branches(route) {
+    return finder({
+      label: "Find a branch",
+      load: async (name) => {
+        const filter = name ? `&boostMatches=true&filterText=${encodeURIComponent(name)}` : "";
+        const list = await get(
+          `${repoApi(route)}/branches?details=true&orderBy=MODIFICATION&limit=50${filter}`,
+        );
+        return [
+          list.values.length
+            ? list.values
+                .map(branchOf)
+                .map((branch) =>
+                  h(
+                    "div",
+                    { class: "item" },
+                    h(
+                      "a",
+                      { class: "title mono", href: repoHash(route, "files", "", branch.ref) },
+                      branch.name,
+                    ),
+                    h(
+                      "div",
+                      { class: "dim meta" },
+                      branch.isDefault ? span("Default") : null,
+                      age(branch.time),
+                      branch.distance ? span(branch.distance) : null,
+                      buildBadge(branch.build),
+                      branch.pr
+                        ? h("a", { href: prHash({ ...route, id: branch.pr }) }, `#${branch.pr}`)
+                        : null,
+                    ),
+                  ),
+                )
+            : message("No branch found."),
+          list.isLastPage ? null : message("There are more. Type a name to find them."),
+        ];
+      },
+    });
+  }
+
+  async function files(route) {
+    const at = route.at ? `&at=${encodeURIComponent(route.at)}` : "";
+    const data = await get(`${repoApi(route)}/browse/${encodePath(route.path)}?limit=1000${at}`);
+    const place = [route.at?.replace(/^refs\/(heads|tags)\//, "") ?? "Default branch", route.path];
+    const rows = [h("h2", { class: "mono" }, place.filter(Boolean).join(" · "))];
+    if (route.path) {
+      const up = route.path.split("/").slice(0, -1).join("/");
+      rows.push(item({ title: "..", href: repoHash(route, "files", up, route.at), mono: true }));
+    }
+    if (data.binary) return [...rows, message("Binary file, no preview.")];
+    if (data.children) {
+      rows.push(
+        ...data.children.values.map(({ type, path }) => {
+          const name = path.toString;
+          const full = route.path ? `${route.path}/${name}` : name;
+          return item({
+            title: type === "DIRECTORY" ? `${name}/` : name,
+            href: type === "SUBMODULE" ? null : repoHash(route, "files", full, route.at),
+            mono: true,
+          });
+        }),
+      );
+    } else {
+      rows.push(codeBox(data.lines.map((line, i) => codeLine("ctx", i + 1, line.text))));
+    }
+    const last = data.children ?? data;
+    return [...rows, last.isLastPage ? null : message("Only the first part is shown.")];
+  }
+
+  async function repoPrs(route) {
+    const list = await getAll(`${repoApi(route)}/pull-requests?state=OPEN`);
+    return [
+      list.values.length ? list.values.map(prItem) : message("Nothing open here."),
+      incomplete(list),
+    ].flat();
+  }
+
+  async function repo(route) {
+    const load = { branches, prs: repoPrs, files }[route.tab];
+    return [
+      top({ title: route.repo, sub: route.project, back: "#/repos" }, [
+        ["Branches", repoHash(route), route.tab === "branches"],
+        ["Pull requests", repoHash(route, "prs"), route.tab === "prs"],
+        ["Files", repoHash(route, "files"), route.tab === "files"],
+      ]),
+      h("main", null, await load(route)),
+      tabBar("repo"),
+    ];
+  }
+
+  async function findCode(query) {
+    try {
+      const body = { query, entities: { code: {} }, limits: { primary: 25 } };
+      return (await get("/rest/search/latest/search", body)).code;
+    } catch (error) {
+      if (error instanceof SignedOut) throw error;
+      return null;
+    }
+  }
+
+  async function search(route) {
+    const found = await finder({
+      label: "Search repositories and code",
+      value: route.query,
+      load: async (query) => {
+        // Kept in the address, so that going back from a hit finds the results again.
+        history.replaceState(
+          null,
+          "",
+          query ? `#/search?q=${encodeURIComponent(query)}` : "#/search",
+        );
+        if (query.length < 2) return [message("Type at least two letters.")];
+        const [repoList, code] = await Promise.all([findRepos(query), findCode(query)]);
+        return [
+          h("h2", null, "Repositories"),
+          repoList.values.length ? repoList.values.map(repoItem) : message("None."),
+          h("h2", null, "Code"),
+          code === null ? message("Code search is not available on this server.") : null,
+          code?.values.length === 0 ? message("None.") : null,
+          code?.values.map((hit) => {
+            const ref = { project: hit.repository.project.key, repo: hit.repository.slug };
+            const line = hit.hitContexts.flat().find((context) => context.text.includes("<em>"));
+            return item(
+              {
+                title: hit.file,
+                href: repoHash(ref, "files", hit.file),
+                sub: `${ref.project}/${ref.repo}`,
+                mono: true,
+              },
+              line
+                ? h(
+                    "div",
+                    { class: "hit mono" },
+                    hitPieces(line.text.trimStart()).map((piece) =>
+                      piece.hit ? h("mark", null, piece.text) : piece.text,
+                    ),
+                  )
+                : null,
+            );
+          }),
+          code && !code.isLastPage
+            ? message("There are more. Search for something narrower.")
+            : null,
+        ];
+      },
+    });
+    return [top({ title: "Search" }), h("main", null, found), tabBar("find")];
+  }
+
+  function problem(error) {
+    const signedOut = error instanceof SignedOut;
+    return [
+      top({ title: "Bitbucket Pocket" }),
+      h(
+        "main",
+        null,
+        h(
+          "div",
+          { class: "item" },
+          h(
+            "p",
+            null,
+            signedOut ? "Signing in did not work." : `That did not work: ${error.message}`,
+          ),
+          h("a", { class: "btn", href: `${context}/login?next=/dashboard` }, "Sign in"),
+          h("a", { class: "btn", href: "pocket://server" }, "Change server"),
+        ),
+      ),
+      tabBar(),
+    ];
+  }
+
+  const views = { inbox, pr: pullRequest, diff: fileDiff, repos, repo, search };
+  let latest = 0;
+
+  async function render() {
+    const mine = ++latest;
+    root.replaceChildren(h("main", { "aria-busy": "true" }, message("Loading …")));
+    let nodes;
+    try {
+      const route = parseRoute(location.hash);
+      nodes = await views[route.view](route);
+      sessionStorage.removeItem("pocket-sign-in");
+    } catch (error) {
+      if (mine !== latest) return;
+      if (error instanceof SignedOut && signIn()) return;
+      nodes = problem(error);
+    }
+    // A slow answer must not paint over the page the user has moved on to.
+    if (mine !== latest) return;
+    root.replaceChildren(...nodes);
+    window.scrollTo(0, 0);
+  }
+
+  window.addEventListener("hashchange", render);
+  render();
+}
