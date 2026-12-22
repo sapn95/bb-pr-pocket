@@ -362,6 +362,14 @@ it("a pull request without its comments says so", async ({ page, server }) => {
   await expect(page.getByRole("link", { name: /src\/new.txt move from/ })).toBeVisible();
 });
 
+it("running the script twice starts the app once", async ({ page, server }) => {
+  await server.open();
+  await expect(page.getByText(pr.title)).toBeVisible();
+  await page.evaluate(bundle.replace('"__POCKET_ORIGIN__"', JSON.stringify(server.origin)));
+  await expect(page.locator("header")).toHaveCount(1);
+  expect(server.seen.filter((line) => line.includes("/dashboard/pull-requests"))).toHaveLength(1);
+});
+
 it("going back does not ask the server again", async ({ page, server }) => {
   await server.open();
   await page.getByText(pr.title).click();

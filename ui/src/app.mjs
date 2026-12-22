@@ -29,7 +29,12 @@ import { markdown } from "./markdown.mjs";
 // The app that injects this script replaces the placeholder with the origin the
 // user typed in. On any other origin, such as a sign-in page, nothing happens.
 const context = contextOf(location, "__POCKET_ORIGIN__");
-if (context !== null && window.top === window) start();
+// Android runs the script again when the page is replaced below. Starting again
+// would replace it again, without end.
+if (context !== null && window.top === window && !window.pocketStarted) {
+  window.pocketStarted = true;
+  start();
+}
 
 function start() {
   const PAGE_LIMIT = 100;
