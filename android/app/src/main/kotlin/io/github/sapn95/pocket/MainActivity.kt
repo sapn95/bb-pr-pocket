@@ -3,7 +3,9 @@ package io.github.sapn95.pocket
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
@@ -130,8 +132,24 @@ class MainActivity : Activity() {
     private inner class Client : WebViewClient() {
         /** True keeps the WebView where it is. */
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            if (request.url.scheme == "pocket" && request.isForMainFrame) askForServer()
+            if (request.url.scheme == "pocket" && request.isForMainFrame) {
+                when (request.url.host) {
+                    "server" -> askForServer()
+                    "open" -> if (request.hasGesture()) openOutside(request.url.getQueryParameter("url"))
+                }
+            }
             return request.url.scheme != "https"
+        }
+
+        private fun openOutside(address: String?) {
+            val url = Uri.parse(address ?: return)
+            if (url.scheme != "https" && url.scheme != "http") return
+            val intent = Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE)
+            try {
+                startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(this@MainActivity, R.string.no_browser, Toast.LENGTH_LONG).show()
+            }
         }
 
         override fun onReceivedError(

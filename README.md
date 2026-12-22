@@ -4,7 +4,9 @@ A small phone client for Bitbucket Data Center, for Android and iOS. It shows
 your pull requests with their diffs, and lets you look through repositories,
 branches and files and search the code. Dark mode follows the phone.
 
-It is read-only. You cannot approve, comment or merge with it yet.
+You can approve a pull request, take that back, or mark it as needing work. If
+the build is not green, the app asks first. If somebody has pushed since you
+opened the pull request, the server refuses. You cannot comment or merge yet.
 
 This is an independent project and has nothing to do with Atlassian.
 
@@ -20,7 +22,9 @@ and `ios/` only hold the WebView, the question for the server address and the
 error dialogs.
 
 The session stays in the WebView of the app. The app talks to your server and
-to the pages your server sends you to for signing in, and to nothing else.
+to the pages your server sends you to for signing in, and to nothing else. Images
+in descriptions and comments are therefore shown as their alternative text, and
+links to other sites open in the phone's browser.
 
 ## Limits
 

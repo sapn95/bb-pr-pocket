@@ -196,3 +196,27 @@ test("folders come first and keep their order", () => {
     "bdac",
   );
 });
+
+test("review buttons follow what you have already said", () => {
+  const person = (name, status) => ({ user: { name }, status });
+  const pr = (more) => ({ state: "OPEN", author: person("ann"), reviewers: [], ...more });
+  const labels = (data, me = "bob") =>
+    core.reviewActions(pr(data), me).map((action) => action.label);
+  assert.deepEqual(labels({ reviewers: [person("bob", "UNAPPROVED")] }), ["Needs work", "Approve"]);
+  assert.deepEqual(labels({ reviewers: [person("bob", "APPROVED")] }), ["Unapprove"]);
+  assert.deepEqual(labels({ reviewers: [person("bob", "NEEDS_WORK")] }), [
+    "Remove needs work",
+    "Approve",
+  ]);
+  assert.deepEqual(labels({ participants: [person("bob", "APPROVED")] }), ["Unapprove"]);
+  assert.deepEqual(labels({}), ["Approve"]);
+  assert.deepEqual(labels({}, "ann"), []);
+  assert.deepEqual(labels({}, null), []);
+  assert.deepEqual(labels({ state: "MERGED", reviewers: [person("bob", "APPROVED")] }), []);
+});
+
+test("only a build that is not green raises a doubt", () => {
+  assert.equal(core.buildDoubt("passed"), null);
+  assert.equal(core.buildDoubt("none"), null);
+  for (const state of ["failed", "running", "unknown"]) assert.ok(core.buildDoubt(state));
+});

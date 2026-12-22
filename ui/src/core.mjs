@@ -149,7 +149,7 @@ export function branchOf(branch) {
 }
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
-const unescape = (text) =>
+export const unescape = (text) =>
   text.replace(/&(?:#x([\da-f]+)|#(\d+)|(\w+));/gi, (all, hex, dec, name) => {
     if (name) return ENTITIES[name] ?? all;
     const code = parseInt(hex ?? dec, hex ? 16 : 10);
@@ -169,3 +169,25 @@ export function hitPieces(html) {
 
 export const foldersFirst = (entries) =>
   [...entries].sort((a, b) => (b.type === "DIRECTORY") - (a.type === "DIRECTORY"));
+
+/** The review buttons that make sense for this person right now, the main one last. */
+export function reviewActions(pr, me) {
+  if (pr.state !== "OPEN" || !me || pr.author.user.name === me) return [];
+  const everyone = [...pr.reviewers, ...(pr.participants ?? [])];
+  const mine = everyone.find((person) => person.user.name === me);
+  const approve = { label: "Approve", status: "APPROVED", main: true };
+  if (mine?.status === "APPROVED") return [{ label: "Unapprove", status: "UNAPPROVED" }];
+  if (mine?.status === "NEEDS_WORK") {
+    return [{ label: "Remove needs work", status: "UNAPPROVED" }, approve];
+  }
+  const asked = pr.reviewers.some((person) => person.user.name === me);
+  return asked ? [{ label: "Needs work", status: "NEEDS_WORK" }, approve] : [approve];
+}
+
+/** What to say before approving, or null when the build is fine or there is none. */
+export const buildDoubt = (state) =>
+  ({
+    failed: "The build failed.",
+    running: "The build is still running.",
+    unknown: "The build state is unknown.",
+  })[state] ?? null;

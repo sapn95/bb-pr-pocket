@@ -78,9 +78,20 @@ final class BrowserController: UIViewController, WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         let isMain = action.targetFrame?.isMainFrame ?? true
         let scheme = action.request.url?.scheme
-        if isMain, scheme == "pocket" { askForServer() }
+        if isMain, scheme == "pocket", let url = action.request.url {
+            if url.host == "server" { askForServer() }
+            if url.host == "open", action.navigationType == .linkActivated { openOutside(url) }
+        }
         // Sign-in pages use about:blank and the like inside frames.
         return !isMain || scheme == "https" ? .allow : .cancel
+    }
+
+    private func openOutside(_ link: URL) {
+        let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems
+        guard let address = items?.first(where: { $0.name == "url" })?.value,
+              let url = URL(string: address), ["https", "http"].contains(url.scheme)
+        else { return }
+        UIApplication.shared.open(url)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: any Error) {

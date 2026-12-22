@@ -11,7 +11,12 @@ const file = (name) => ({ toString: name });
 const pr = {
   id: 7,
   title: "Add <img src=x onerror=alert(1)> support",
-  description: "First line\nsecond line",
+  description: [
+    "<script>window.hacked = 1</script><img src=x onerror=window.hacked=2>",
+    "[bad](javascript:window.hacked=3) [other](https://git.example.org/a)",
+    "| Package | Age |\n|---|---|\n| `left-pad` | ![age](https://badge.example.org/a){height=20} |",
+    ...Array.from({ length: 20 }, (_, i) => `Paragraph ${i}`),
+  ].join("\n\n"),
   state: "OPEN",
   updatedDate: Date.now() - 3600000,
   author: user("Example Author"),
@@ -79,15 +84,27 @@ const answers = {
   [`${base}/diff/z.txt`]: { diffs: [{ binary: true }] },
 };
 
+const reviewed = (status) => ({
+  ...pr,
+  reviewers: [{ user: { displayName: "Example Me", name: "me", slug: "me-slug" }, status }],
+});
+
 // A stand-in server with a strict CSP and a page of its own, which must never run.
 const it = test.extend({
   server: async ({ page }, use) => {
-    const state = { seen: [], signedOut: null, missing: new Set() };
+    const state = {
+      seen: [],
+      bodies: [],
+      signedOut: null,
+      missing: new Set(),
+      override: {},
+      refuse: false,
+    };
     const server = createServer((request, response) => {
       const url = new URL(request.url, "http://localhost");
       state.seen.push(`${request.method} ${url.pathname}${url.search}`);
       const json = (status, body) => {
-        response.writeHead(status, { "Content-Type": "application/json" });
+        response.writeHead(status, { "Content-Type": "application/json", "X-AUSERNAME": "me" });
         response.end(JSON.stringify(body));
       };
       if (url.pathname.startsWith("/rest/")) {
@@ -98,7 +115,18 @@ const it = test.extend({
           return response.end();
         }
         if (state.signedOut) return json(state.signedOut, {});
-        const answer = answers[url.pathname];
+        if (request.method === "PUT") {
+          let body = "";
+          request.on("data", (chunk) => (body += chunk));
+          request.on("end", () => {
+            state.bodies.push(JSON.parse(body));
+            if (state.refuse) return json(409, { errors: [{ message: "Newer commit" }] });
+            state.override[base] = reviewed(JSON.parse(body).status);
+            json(200, {});
+          });
+          return;
+        }
+        const answer = state.override[url.pathname] ?? answers[url.pathname];
         return answer && !state.missing.has(url.pathname) ? json(200, answer) : json(404, {});
       }
       if (url.pathname === "/original.js") {
@@ -148,6 +176,17 @@ it("inbox, pull request and diff", async ({ page, server }) => {
 
   await page.getByText(pr.title).click();
   await expect(page.getByText("✓ Approved")).toBeVisible();
+  await expect(page.locator("td")).toHaveText(["left-pad"]);
+  await expect(page.getByRole("link", { name: "bad" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "other" })).toHaveAttribute(
+    "href",
+    "pocket://open?url=https%3A%2F%2Fgit.example.org%2Fa",
+  );
+  expect(await page.evaluate(() => window.hacked)).toBeUndefined();
+  await expect(page.getByText("Paragraph 19")).not.toBeInViewport();
+  await page.getByRole("button", { name: "Show all" }).click();
+  await page.getByText("Paragraph 19").scrollIntoViewIfNeeded();
+  await expect(page.getByText("Paragraph 19")).toBeInViewport();
   await page.getByRole("link", { name: "src/new.txt move from src/old.txt" }).click();
   await expect(page.getByText("+ hello")).toBeVisible();
   await expect(page.getByText("Please rename")).toBeVisible();
@@ -162,6 +201,34 @@ it("inbox, pull request and diff", async ({ page, server }) => {
 
   expect(dialogs).toEqual([]);
   expect(server.seen.filter((s) => !s.startsWith("GET "))).toEqual([]);
+});
+
+it("approve and take it back", async ({ page, server }) => {
+  server.override[base] = reviewed("UNAPPROVED");
+  await server.open("#/pr/EX/demo/7");
+  await expect(page.getByRole("button", { name: "Needs work" })).toBeVisible();
+  await page.getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("button", { name: "Unapprove" }).click();
+  await expect(page.getByRole("button", { name: "Needs work" })).toBeVisible();
+  expect(server.bodies).toEqual([
+    { status: "APPROVED", lastReviewedCommit: "abc" },
+    { status: "UNAPPROVED", lastReviewedCommit: "abc" },
+  ]);
+  expect(server.seen).toContain(`PUT ${base}/participants/me-slug`);
+});
+
+it("a build that is not green asks first, and a refusal is shown", async ({ page, server }) => {
+  server.override[base] = reviewed("UNAPPROVED");
+  server.override["/rest/build-status/latest/commits/stats/abc"] = { successful: 1, inProgress: 1 };
+  server.refuse = true;
+  await server.open("#/pr/EX/demo/7");
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByText("The build is still running.")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  expect(server.bodies).toEqual([]);
+  await page.getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("button", { name: "Approve anyway" }).click();
+  await expect(page.getByText("Not saved: Newer commit")).toBeVisible();
 });
 
 it("repository, branches and files", async ({ page, server }) => {
@@ -187,7 +254,6 @@ it("search shows hits as text and keeps them for the way back", async ({ page, s
   await expect(page.getByText("file content")).toBeVisible();
   await page.goBack({ waitUntil: "commit" });
   await expect(page.locator("mark")).toHaveText("hello");
-  // The search query is the only thing ever sent.
   const sent = server.seen.filter((s) => !s.startsWith("GET "));
   expect(new Set(sent)).toEqual(new Set(["POST /rest/search/latest/search"]));
 });
