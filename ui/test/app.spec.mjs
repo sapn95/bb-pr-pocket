@@ -61,6 +61,7 @@ const answers = {
   [`${repo}/browse/src/new.txt`]: { lines: [{ text: "file content" }], isLastPage: true },
   [`${repo}/pull-requests`]: last([pr]),
   [base]: pr,
+  [`${base}/merge`]: { canMerge: false, vetoes: [{ summaryMessage: "Needs 1 approval" }] },
   [`${base}/changes`]: last([
     { path: file("src/new.txt"), srcPath: file("src/old.txt"), type: "MOVE" },
     { path: file("z.txt"), type: "ADD" },
@@ -241,6 +242,88 @@ it("a build that is not green asks first, and a refusal is shown", async ({ page
   await page.getByRole("button", { name: "Approve anyway" }).click();
   await expect(page.getByText("Not saved: Newer commit")).toBeVisible();
 });
+
+// Answers a merge like the server does, and counts what the page sends.
+function mergeable({ page, server }, answer) {
+  const sent = [];
+  server.override[base] = { ...pr, version: 3 };
+  server.override[`${base}/merge`] = { canMerge: true, vetoes: [] };
+  page.on("request", (request) => {
+    if (request.method() === "POST") sent.push(request.url().replace(server.origin, ""));
+  });
+  server.hook = ({ request, path, json }) => {
+    if (request.method !== "POST" || path !== `${base}/merge`) return false;
+    answer({ request, json });
+    return true;
+  };
+  return sent;
+}
+
+it("merging asks first, and then the page shows it", async ({ page, server }) => {
+  const sent = mergeable({ page, server }, ({ json }) => {
+    server.override[base] = { ...pr, version: 4, state: "MERGED" };
+    json(200, {});
+  });
+  await server.open("#/pr/EX/demo/7");
+  await expect(page.getByText("Ready to merge")).toBeVisible();
+  await page.getByRole("button", { name: "Merge" }).click();
+  await expect(page.getByText("Merge feature/x into main?")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  expect(sent).toEqual([]);
+  await page.getByRole("button", { name: "Merge" }).click();
+  await page.getByRole("button", { name: "Merge now" }).click();
+  await expect(page.getByText("merged", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Merge/ })).toHaveCount(0);
+  expect(sent).toEqual([`${base}/merge?version=3`]);
+});
+
+it("what the server vetoes has no merge button", async ({ page, server }) => {
+  await server.open("#/pr/EX/demo/7");
+  await expect(page.getByText("Needs 1 approval")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Merge/ })).toHaveCount(0);
+});
+
+it("a commit that came in the meantime stops the merge", async ({ page, server }) => {
+  const sent = mergeable({ page, server }, ({ json }) => json(200, {}));
+  await server.open("#/pr/EX/demo/7");
+  await expect(page.getByText("Ready to merge")).toBeVisible();
+  server.override[base] = { ...pr, version: 4, fromRef: { ...pr.fromRef, latestCommit: "def" } };
+  await page.getByRole("button", { name: "Merge" }).click();
+  await expect(page.getByText("This has changed in the meantime.")).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
+for (const [name, answer, text] of [
+  [
+    "a refusal",
+    ({ json }) => json(409, { errors: [{ message: "Out of date" }] }),
+    "Not merged: Out of date",
+  ],
+  // Bitbucket says 401 here, which must not lead to the sign-in page.
+  [
+    "a missing right",
+    ({ json }) => json(401, {}),
+    "Not merged: You are not allowed to merge here.",
+  ],
+  ["a server error", ({ json }) => json(503, {}), "Reload to see whether it was merged."],
+  [
+    "a lost connection",
+    ({ request }) => request.socket.destroy(),
+    "Reload to see whether it was merged.",
+  ],
+]) {
+  it(`${name} while merging is shown and nothing is sent twice`, async ({ page, server }) => {
+    const sent = mergeable({ page, server }, answer);
+    server.override["/rest/build-status/latest/commits/stats/abc"] = { failed: 1 };
+    await server.open("#/pr/EX/demo/7");
+    await page.getByRole("button", { name: "Merge" }).click();
+    await expect(page.getByText("The build failed.")).toBeVisible();
+    await page.getByRole("button", { name: "Merge anyway" }).click();
+    await expect(page.getByText(text)).toBeVisible();
+    await page.waitForTimeout(1000);
+    expect(sent).toHaveLength(1);
+  });
+}
 
 it("repository, branches and files", async ({ page, server }) => {
   await server.open();
