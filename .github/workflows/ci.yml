@@ -65,6 +65,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          # Maven Central refuses a runner now and then when it asks for everything.
+          cache: gradle
       - name: lint, test and build
         working-directory: android
         run: ./gradlew --no-daemon lintDebug testDebugUnitTest assembleDebug
@@ -91,6 +93,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
       - name: build with a test certificate
         run: |
           android/smoke/prepare.sh

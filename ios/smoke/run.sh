@@ -16,6 +16,8 @@ xcrun simctl keychain "$phone" add-root-cert out/cert.pem
 xcrun simctl ui "$phone" appearance dark
 xcrun simctl install "$phone" "$(find ../DerivedData/Build/Products -name '*.app' -type d | head -1)"
 xcrun simctl spawn "$phone" defaults write "$app" server https://127.0.0.1:8443
+curl --silent --show-error --output /dev/null --retry 20 --retry-delay 1 --retry-connrefused \
+  --cacert out/cert.pem https://127.0.0.1:8443/
 xcrun simctl launch "$phone" "$app"
 sleep 3
 xcrun simctl io "$phone" screenshot out/1-start.png
