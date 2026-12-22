@@ -13,12 +13,14 @@ Bitbucket is a trademark of Atlassian.
 
 ## How it works
 
-There is no backend and no access token. The app opens `<your server>/dashboard`
-in a WebView, and you sign in the way you always do, single sign-on included.
-Then it replaces that one page with its own interface, which calls the REST API
-with the session you just opened. Sign-in pages are left alone.
+There is no backend and no access token. You sign in on your server's own pages
+in a WebView, the way you always do, single sign-on included. The interface then
+calls the REST API with the session you just opened. Sign-in pages are left alone.
 
-Both apps inject the same script. All of the interface is in `ui/`; `android/`
+On Android the app answers for the page `<your server>/dashboard?pocket` itself,
+so Bitbucket's own dashboard is not loaded. On iOS it replaces the dashboard.
+
+Both apps run the same script. All of the interface is in `ui/`; `android/`
 and `ios/` only hold the WebView, the question for the server address and the
 error dialogs.
 

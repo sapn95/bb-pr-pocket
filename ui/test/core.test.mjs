@@ -259,5 +259,6 @@ test("asking again: soon, not for ever, and not when it cannot help", () => {
   );
   assert.equal(core.retryDelay(0, 429, "2"), 2000);
   assert.equal(core.retryDelay(0, 429, "60"), null);
+  assert.equal(core.retryDelay(0, 503, "Wed, 21 Oct 2026 07:28:00 GMT"), null);
   assert.equal(core.retryDelay(0, 404), null);
 });
