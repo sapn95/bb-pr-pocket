@@ -20,4 +20,8 @@ swipe; shot 0 3-scrolling
 swipe; swipe; shot 3 4-scrolled
 adb shell input tap $((width / 2)) $((height * 94 / 100)); shot 4 5-repositories
 swipe; shot 3 6-repositories-scrolled
+asked=$(grep -c 'dashboard/pull-requests' out/server.log)
+echo "The list was asked for $asked times"
+# Once without a session and once after signing in. More means the app restarts itself.
+[ "$asked" -ge 1 ] && [ "$asked" -le 3 ]
 adb shell dumpsys package com.google.android.webview | sed -n '/versionName/p'
