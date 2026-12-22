@@ -32,6 +32,8 @@ links to other sites open in the phone's browser.
 - The server needs https with a certificate that the phone trusts.
 - Some companies do not allow signing in from a WebView, or only on managed
   phones. In that case the app cannot help.
+- Stuck on a sign-in page? Go back on Android, or shake the iPhone, to enter
+  another server.
 - Passkeys and security keys may not work in a WebView. Other ways to sign in do.
 - Code search needs the search server that comes with Bitbucket.
 - Written against the REST API of Bitbucket Data Center 9.4.

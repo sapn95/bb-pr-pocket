@@ -12,19 +12,25 @@ export function linkTarget(href, server) {
     return null;
   }
   if (!["https:", "http:"].includes(url.protocol)) return null;
-  if (url.href.startsWith(`${server}/`)) {
-    const path = url.href.slice(server.length).split(/[?#]/)[0];
-    const match = /^\/(projects|users)\/([^/]+)\/repos\/([^/]+)(?:\/pull-requests\/(\d+))?/.exec(
-      path,
-    );
-    if (match) {
-      const [, kind, owner, slug, id] = match;
-      const project = (kind === "users" ? "~" : "") + decodeURIComponent(owner);
-      const ref = { project, repo: decodeURIComponent(slug), id };
-      return id ? prHash(ref) : repoHash(ref);
-    }
+  return inApp(url, server) ?? `pocket://open?url=${encodeURIComponent(url.href)}`;
+}
+
+function inApp(url, server) {
+  if (!url.href.startsWith(`${server}/`)) return null;
+  const path = url.href.slice(server.length).split(/[?#]/)[0];
+  const match = /^\/(projects|users)\/([^/]+)\/repos\/([^/]+)(?:\/pull-requests\/(\d+))?/.exec(
+    path,
+  );
+  if (!match) return null;
+  const [, kind, owner, slug, id] = match;
+  try {
+    const project = (kind === "users" ? "~" : "") + decodeURIComponent(owner);
+    const ref = { project, repo: decodeURIComponent(slug), id };
+    return id ? prHash(ref) : repoHash(ref);
+  } catch {
+    // A broken escape such as %E0. The browser can deal with it.
+    return null;
   }
-  return `pocket://open?url=${encodeURIComponent(url.href)}`;
 }
 
 const isImage = (token) =>

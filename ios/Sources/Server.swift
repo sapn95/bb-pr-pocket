@@ -12,8 +12,8 @@ struct Server: Equatable {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let parts = URLComponents(string: text.contains("://") ? text : "https://" + text),
               parts.scheme?.lowercased() == "https",
-              let host = parts.host?.lowercased(), !host.isEmpty, !host.contains(where: { " %".contains($0) }),
-              parts.user == nil
+              let host = parts.encodedHost?.lowercased(), !host.isEmpty, !host.contains(where: { " %".contains($0) }),
+              parts.user == nil, (1...65535).contains(parts.port ?? 443)
         else { return nil }
         let port = parts.port.flatMap { $0 == 443 ? nil : ":\($0)" } ?? ""
         var context = parts.percentEncodedPath
