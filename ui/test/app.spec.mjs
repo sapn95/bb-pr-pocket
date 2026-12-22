@@ -168,8 +168,17 @@ it("inbox, pull request and diff", async ({ page, server }) => {
   // The style has to survive the CSP.
   await expect(page.locator("a.item")).toHaveCSS("padding-left", "16px");
 
+  // What it is about and who wrote it must not look the same.
+  const colour = (text) => page.getByText(text).evaluate((node) => getComputedStyle(node).color);
+  expect(await colour("EX/demo #7")).not.toBe(await colour("Example Author"));
+  const field = page.getByLabel("Search title, repository, branch or person");
+  await field.fill("nothing like it");
+  await expect(page.getByText("No match.")).toBeVisible();
+  await field.fill("author demo");
+  await expect(page.getByText(pr.title)).toBeVisible();
+
   // The label belongs right under its icon.
-  const tab = page.getByRole("link", { name: "Search" });
+  const tab = page.getByRole("link", { name: "Search", exact: true });
   const icon = await tab.locator("svg").boundingBox();
   const label = await tab.locator("span").boundingBox();
   expect(label.y - (icon.y + icon.height)).toBeLessThan(6);

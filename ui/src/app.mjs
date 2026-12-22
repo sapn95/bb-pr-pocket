@@ -10,9 +10,12 @@ import {
   flattenComment,
   foldersFirst,
   hitPieces,
+  matchesPr,
   parseRoute,
   prApi,
   prHash,
+  projectHash,
+  projectsOf,
   refOf,
   repoApi,
   repoHash,
@@ -31,14 +34,14 @@ function start() {
   const MAX_PAGES = 10;
   const LOGIN_RETRY_MS = 15000;
   const CSS = `
-    :host { all: initial; display: block; min-height: 100vh; min-height: 100dvh; color-scheme: light dark;
+    :host { all: initial; position: fixed; inset: 0; display: flex; flex-direction: column; color-scheme: light dark;
       --bg: light-dark(#f3f5f7, #0f1317); --card: light-dark(#fff, #171c22); --fg: light-dark(#16191d, #e6eaee);
       --dim: light-dark(#55606b, #9aa6b2); --line: light-dark(#d9dee4, #2a323b); --edge: light-dark(#87929e, #6b7785);
       --link: light-dark(#0b57d0, #7db1ff); --good: light-dark(#1a6b45, #6fd19c); --bad: light-dark(#a8370a, #ff9b73);
-      --add: light-dark(#dff3e6, #16361f); --del: light-dark(#fbe3da, #472519); --mark: light-dark(#ffe08a, #6b5200);
+      --add: light-dark(#dff3e6, #16361f); --del: light-dark(#fbe3da, #472519); --ref: light-dark(#0b6472, #6fcbd9); --mark: light-dark(#ffe08a, #6b5200);
       background: var(--bg); color: var(--fg); font: 16px/1.4 system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
     * { box-sizing: border-box; }
-    .top { position: sticky; top: 0; z-index: 2; background: var(--card); }
+    .top { flex: none; background: var(--card); }
     header { display: flex; align-items: center; gap: 4px; min-height: 60px; padding: 0 6px 0 16px; border-bottom: 1px solid var(--line); }
     header.sub { padding-left: 6px; } header > div { flex: 1; min-width: 0; }
     h1 { margin: 0; font-size: 20px; line-height: 1.3; } .sub h1 { font-size: 17px; }
@@ -51,13 +54,13 @@ function start() {
     .seg { display: flex; border-bottom: 1px solid var(--line); }
     .seg a { display: flex; flex: 1; align-items: center; justify-content: center; min-height: 46px; border-bottom: 3px solid transparent; color: var(--dim); font-size: 15px; text-decoration: none; }
     .seg a[aria-current] { border-color: var(--link); color: var(--fg); font-weight: 600; }
-    .tabs { position: fixed; right: 0; bottom: 0; left: 0; z-index: 2; display: flex; padding-bottom: env(safe-area-inset-bottom); background: var(--card); border-top: 1px solid var(--line); }
+    .tabs { flex: none; display: flex; padding-bottom: env(safe-area-inset-bottom); background: var(--card); border-top: 1px solid var(--line); }
     .tabs a, .tabs > span { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 56px; color: var(--dim); font-size: 12px; text-decoration: none; }
     .tabs a[aria-current] { color: var(--link); font-weight: 600; } .tabs.step a, .tabs.step > span { font-size: 15px; } .tabs.step a { color: var(--link); }
     .acts { flex-wrap: wrap; gap: 8px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); } .acts p { flex: 1 0 100%; margin: 0; }
     .acts button { flex: 1; min-height: 48px; border: 1px solid var(--edge); border-radius: 6px; background: none; color: var(--fg); font: inherit; cursor: pointer; }
     .acts .main { border-color: var(--link); background: var(--link); color: var(--card); font-weight: 600; }
-    main { max-width: 900px; margin: 0 auto; padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+    main { flex: 1; min-height: 0; padding: 0 max(0px, (100% - 900px) / 2) 16px; overflow: hidden auto; overscroll-behavior: contain; }
     .field { padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); } label { display: block; margin-bottom: 4px; color: var(--dim); font-size: 13px; }
     input { width: 100%; height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 6px; background: var(--card); color: var(--fg); font: inherit; }
     .item { display: block; padding: 11px 16px; background: var(--card); border-bottom: 1px solid var(--line); color: var(--fg); text-decoration: none; overflow-wrap: anywhere; }
@@ -74,7 +77,7 @@ function start() {
     th, td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
     .fold { max-height: 240px; overflow: hidden; } .more { min-height: 44px; padding: 0 12px 0 0; border: 0; background: none; color: var(--link); font: inherit; cursor: pointer; }
     .more[hidden] { display: none; } .msg { margin: 0; padding: 16px; color: var(--dim); }
-    .good { color: var(--good); font-weight: 600; } .bad { color: var(--bad); font-weight: 600; }
+    .ref { color: var(--ref); } .good { color: var(--good); font-weight: 600; } .bad { color: var(--bad); font-weight: 600; }
     .hit { margin-top: 6px; padding: 6px 8px; overflow: hidden; background: var(--bg); border-radius: 4px; font-size: 13px; text-overflow: ellipsis; white-space: pre; }
     mark { background: var(--mark); color: inherit; }
     .code { overflow-x: auto; background: var(--card); border-bottom: 1px solid var(--line); font: 13px/1.7 ui-monospace, Menlo, monospace; }
@@ -85,25 +88,35 @@ function start() {
     .note .text, .item .text { font-size: 14px; margin-top: 2px; } .reply { margin: 8px 0 0 12px; }
   `;
 
-  // Replace Bitbucket's own page before it loads its scripts. Not with window.stop():
-  // Chromium then waits for a body that never comes and paints nothing at all.
-  document.open();
-  document.write("<!doctype html><html><head></head><body></body></html>");
-  document.close();
-  const { head, body } = document;
-  const viewport = document.createElement("meta");
-  viewport.name = "viewport";
-  viewport.content = "width=device-width, initial-scale=1, viewport-fit=cover";
-  head.append(viewport);
-  document.title = "Bitbucket Pocket";
-  body.style.margin = "0";
   const mount = document.createElement("div");
-  body.append(mount);
   const root = mount.attachShadow({ mode: "open" });
   // A constructed sheet, because the server's CSP may forbid <style> elements.
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(CSS);
   root.adoptedStyleSheets = [sheet];
+
+  /**
+   * Replaces Bitbucket's own page before it loads its scripts. Not with window.stop():
+   * Chromium then waits for a body that never comes and paints nothing at all.
+   */
+  function takeOver() {
+    document.open();
+    document.write("<!doctype html><html><head></head><body></body></html>");
+    document.close();
+    const viewport = document.createElement("meta");
+    viewport.name = "viewport";
+    viewport.content = "width=device-width, initial-scale=1, viewport-fit=cover";
+    document.head.append(viewport);
+    document.title = "Bitbucket Pocket";
+    document.body.style.margin = "0";
+    document.body.append(mount);
+    // open() drops all listeners, so they are added here each time.
+    window.addEventListener("hashchange", render);
+    // Chromium can still load the original page over ours. Then take over again.
+    for (const event of ["DOMContentLoaded", "load"]) {
+      window.addEventListener(event, () => mount.isConnected || takeOver());
+    }
+  }
 
   /** Builds an element. Server text only ever becomes a text node, never markup. */
   function h(tag, props, ...children) {
@@ -234,12 +247,12 @@ function start() {
   };
   const buildBadge = (state) => span(BUILD[state][1], BUILD[state][0]);
 
-  function item({ title, href, sub, meta, mono }, ...more) {
+  function item({ title, href, sub, meta, mono, isRef }, ...more) {
     return h(
       href ? "a" : "div",
       { class: "item", href },
-      h("div", { class: mono ? "title mono" : "title" }, title),
-      sub ? h("div", { class: "dim mono" }, sub) : null,
+      h("div", { class: `title${mono ? " mono" : ""}${isRef ? " ref" : ""}` }, title),
+      sub ? h("div", { class: "dim mono ref" }, sub) : null,
       meta ? h("div", { class: "dim meta" }, meta) : null,
       ...more,
     );
@@ -253,7 +266,7 @@ function start() {
         "header",
         { class: back ? "sub" : null },
         back ? h("a", { class: "icon", href: back, "aria-label": "Back" }, icon("back")) : null,
-        h("div", null, h("h1", null, title), sub ? h("div", { class: "dim mono" }, sub) : null),
+        h("div", null, h("h1", null, title), sub ? h("div", { class: "dim mono ref" }, sub) : null),
         h(
           "button",
           { class: "icon", onclick: () => render(), "aria-label": "Reload" },
@@ -325,7 +338,7 @@ function start() {
     return item({
       title: pr.title,
       href: prHash(ref),
-      sub: `${ref.project}/${ref.repo} #${ref.id}`,
+      sub: [`${ref.project}/${ref.repo} #${ref.id}`, h("div", null, pr.fromRef.displayId)],
       meta: [
         span(pr.author.user.displayName),
         age(pr.updatedDate),
@@ -334,6 +347,19 @@ function start() {
         commentCount ? span(`${commentCount} comments`) : null,
         openTaskCount ? span(`${openTaskCount} open tasks`, "bad") : null,
       ],
+    });
+  }
+
+  /** Open pull requests with a search field. It filters what is loaded, so it answers at once. */
+  function prFinder(list) {
+    const cards = new Map(list.values.map((pr) => [pr, prItem(pr)]));
+    return finder({
+      label: "Search title, repository, branch or person",
+      load: async (typed) => {
+        const found = [...cards].filter(([pr]) => matchesPr(pr, typed)).map(([, card]) => card);
+        const none = typed ? "No match." : "Nothing open here.";
+        return [found.length ? found : message(none), incomplete(list)];
+      },
     });
   }
 
@@ -347,12 +373,7 @@ function start() {
         ["To review", "#/review", !mine],
         ["Mine", "#/mine", mine],
       ]),
-      h(
-        "main",
-        null,
-        list.values.length ? list.values.map(prItem) : message("Nothing open here."),
-        incomplete(list),
-      ),
+      h("main", null, await prFinder(list)),
       tabBar("pr"),
     ];
   }
@@ -438,6 +459,7 @@ function start() {
           {
             title: `${pr.fromRef.displayId} → ${pr.toRef.displayId}`,
             mono: true,
+            isRef: true,
             meta: [
               span(pr.author.user.displayName),
               age(pr.updatedDate),
@@ -541,21 +563,41 @@ function start() {
   const findRepos = (name) =>
     get(`/rest/api/latest/repos?limit=25&name=${encodeURIComponent(name)}`);
 
+  const repoList = (list) => [
+    list.values.length ? list.values.map(repoItem) : message("No repository found."),
+    list.isLastPage ? null : message("There are more. Type a longer name."),
+  ];
+  const projectItem = (project) =>
+    item({ title: project.name, href: projectHash(project.key), sub: project.key });
+
   async function repos() {
     const found = await finder({
       label: "Find a repository",
       load: async (name) => {
-        const list = await (name
-          ? findRepos(name)
-          : get("/rest/api/latest/profile/recent/repos?limit=25"));
+        if (name) return repoList(await findRepos(name));
+        // Bitbucket remembers the repositories you opened. The projects follow from them.
+        const { values } = await get("/rest/api/latest/profile/recent/repos?limit=25");
+        if (!values.length) return [message("Nothing opened yet. Type a name.")];
         return [
-          name ? null : h("h2", null, "Recent"),
-          list.values.length ? list.values.map(repoItem) : message("No repository found."),
-          name && !list.isLastPage ? message("There are more. Type a longer name.") : null,
+          h("h2", null, "Recent projects"),
+          projectsOf(values).map(projectItem),
+          h("h2", null, "Recent repositories"),
+          values.map(repoItem),
         ];
       },
     });
     return [top({ title: "Repositories" }), h("main", null, found), tabBar("repo")];
+  }
+
+  async function project({ project: key }) {
+    const found = await finder({
+      label: "Find a repository in this project",
+      load: async (name) => {
+        const only = `projectkey=${encodeURIComponent(key)}&name=${encodeURIComponent(name)}`;
+        return repoList(await get(`/rest/api/latest/repos?limit=100&${only}`));
+      },
+    });
+    return [top({ title: key, back: "#/repos" }), h("main", null, found), tabBar("repo")];
   }
 
   function branches(route) {
@@ -576,7 +618,7 @@ function start() {
                     { class: "item" },
                     h(
                       "a",
-                      { class: "title mono", href: repoHash(route, "files", "", branch.ref) },
+                      { class: "title mono ref", href: repoHash(route, "files", "", branch.ref) },
                       branch.name,
                     ),
                     h(
@@ -628,13 +670,8 @@ function start() {
     return [...rows, last.isLastPage ? null : message("Only the first part is shown.")];
   }
 
-  async function repoPrs(route) {
-    const list = await getAll(`${repoApi(route)}/pull-requests?state=OPEN`);
-    return [
-      list.values.length ? list.values.map(prItem) : message("Nothing open here."),
-      incomplete(list),
-    ].flat();
-  }
+  const repoPrs = async (route) =>
+    prFinder(await getAll(`${repoApi(route)}/pull-requests?state=OPEN`));
 
   async function repo(route) {
     const load = { branches, prs: repoPrs, files }[route.tab];
@@ -731,7 +768,7 @@ function start() {
     ];
   }
 
-  const views = { inbox, pr: pullRequest, diff: fileDiff, repos, repo, search };
+  const views = { inbox, pr: pullRequest, diff: fileDiff, repos, project, repo, search };
   let latest = 0;
 
   async function render() {
@@ -750,9 +787,8 @@ function start() {
     // A slow answer must not paint over the page the user has moved on to.
     if (mine !== latest) return;
     root.replaceChildren(...nodes);
-    window.scrollTo(0, 0);
   }
 
-  window.addEventListener("hashchange", render);
+  takeOver();
   render();
 }
