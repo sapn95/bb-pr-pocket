@@ -24,6 +24,7 @@ export function parseRoute(hash) {
   if (kind === "mine") return { view: "inbox", tab: "mine" };
   if (kind === "repos") return { view: "repos" };
   if (kind === "search") return { view: "search", query: params.get("q") ?? "" };
+  if (kind === "project" && project) return { view: "project", project };
   if (!project || !repo) return home;
   if (kind === "pr" && /^\d+$/.test(third ?? "")) {
     const pr = { project, repo, id: third };
@@ -45,6 +46,13 @@ export function repoHash({ project, repo }, tab = "branches", path = "", at = nu
   const base = `#/repo/${encodeURIComponent(project)}/${encodeURIComponent(repo)}/${tab}`;
   return `${base}${path ? `/${encodePath(path)}` : ""}${at ? `?at=${encodeURIComponent(at)}` : ""}`;
 }
+
+export const projectHash = (key) => `#/project/${encodeURIComponent(key)}`;
+
+/** The projects of these repositories, each once, in the same order. */
+export const projectsOf = (repos) => [
+  ...new Map(repos.map(({ project }) => [project.key, project])).values(),
+];
 
 export const repoApi = ({ project, repo }) =>
   `/rest/api/latest/projects/${encodeURIComponent(project)}/repos/${encodeURIComponent(repo)}`;
@@ -191,3 +199,22 @@ export const buildDoubt = (state) =>
     running: "The build is still running.",
     unknown: "The build state is unknown.",
   })[state] ?? null;
+
+/** Whether a pull request holds every word typed, in any order and place. */
+export function matchesPr(pr, typed) {
+  const { project, repo, id } = refOf(pr);
+  const text = [
+    pr.title,
+    `${project}/${repo} #${id}`,
+    pr.fromRef.displayId,
+    pr.toRef.displayId,
+    pr.author.user.displayName,
+    pr.author.user.name,
+  ]
+    .join(" ")
+    .toLowerCase();
+  return typed
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => text.includes(word));
+}

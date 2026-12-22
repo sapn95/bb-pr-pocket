@@ -220,3 +220,24 @@ test("only a build that is not green raises a doubt", () => {
   assert.equal(core.buildDoubt("none"), null);
   for (const state of ["failed", "running", "unknown"]) assert.ok(core.buildDoubt(state));
 });
+
+test("a pull request matches on every word, wherever it is", () => {
+  const pr = {
+    id: 12,
+    title: "Retry uploads",
+    author: { user: { name: "ann", displayName: "Example Author" } },
+    fromRef: { displayId: "feature/slow-net" },
+    toRef: { displayId: "main", repository: { slug: "shop", project: { key: "EX" } } },
+  };
+  for (const typed of ["", "RETRY", "uploads retry", "ex/shop #12", "slow author"]) {
+    assert.equal(core.matchesPr(pr, typed), true, typed);
+  }
+  assert.equal(core.matchesPr(pr, "retry other"), false);
+});
+
+test("projects: address and order", () => {
+  assert.deepEqual(core.parseRoute(core.projectHash("~a b")), { view: "project", project: "~a b" });
+  assert.equal(core.parseRoute("#/project").view, "inbox");
+  const repos = ["B", "A", "B"].map((key) => ({ project: { key } }));
+  assert.deepEqual(core.projectsOf(repos), [{ key: "B" }, { key: "A" }]);
+});
