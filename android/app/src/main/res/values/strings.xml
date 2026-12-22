@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Bitbucket Pocket</string>
+    <string name="app_name">BB PR Pocket</string>
     <string name="server_title">Bitbucket server</string>
     <string name="server_hint">https://bitbucket.example.com</string>
     <string name="server_invalid">Enter an https address.</string>
     <string name="open">Open</string>
     <string name="cancel">Cancel</string>
     <string name="privacy">Privacy policy</string>
-    <string name="privacy_url" translatable="false">https://github.com/sapn95/bitbucket-pocket/blob/main/PRIVACY.md</string>
+    <string name="privacy_url" translatable="false">https://github.com/sapn95/bb-pr-pocket/blob/main/PRIVACY.md</string>
     <string name="retry">Try again</string>
     <string name="change_server">Change server</string>
     <string name="load_failed">The page did not load</string>

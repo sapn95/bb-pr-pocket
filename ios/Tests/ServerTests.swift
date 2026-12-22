@@ -1,5 +1,5 @@
 import XCTest
-@testable import BitbucketPocket
+@testable import BBPRPocket
 
 final class ServerTests: XCTestCase {
     func testAcceptsWhatPeoplePaste() {

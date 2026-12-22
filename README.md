@@ -1,4 +1,4 @@
-# Bitbucket Pocket
+# BB PR Pocket
 
 A small phone client for Bitbucket Data Center, for Android and iOS. It shows
 your pull requests with their diffs, and lets you look through repositories,
@@ -8,7 +8,8 @@ You can approve a pull request, take that back, or mark it as needing work. If
 the build is not green, the app asks first. If somebody has pushed since you
 opened the pull request, the server refuses. You cannot comment or merge yet.
 
-This is an independent project and has nothing to do with Atlassian.
+This is an independent project, not affiliated with or endorsed by Atlassian.
+Bitbucket is a trademark of Atlassian.
 
 ## How it works
 
@@ -37,25 +38,27 @@ links to other sites open in the phone's browser.
 
 ## Install
 
-There is no release yet. The `ci` workflow keeps a debug APK for every run as
-the artifact `bitbucket-pocket-android-debug`. Each run signs with a new key, so
-remove the old app before you install the next one. A debug build is for trying
-things out: anyone with a cable and your unlocked phone can inspect it.
+Android: install [Obtainium](https://github.com/ImranR98/Obtainium) and add
+`https://github.com/sapn95/bb-pr-pocket`. It installs the signed APK from the
+latest release and tells you about updates. You can also download the APK from
+the [releases](https://github.com/sapn95/bb-pr-pocket/releases) yourself.
+
+The `ci` workflow also keeps a debug APK for every run. It is signed with a
+different key, so remove it before you install a release.
 
 For iOS, build it with Xcode and your own signing team:
 
 ```sh
 cd ui && npm ci && npm run build
 cd ../ios && brew install xcodegen && xcodegen generate
-open BitbucketPocket.xcodeproj
+open BBPRPocket.xcodeproj
 ```
 
 ## Releases
 
-A tag such as `v0.2.0` on `main` runs the `release android` workflow. It builds
-a signed APK for the GitHub release and an app bundle for Google Play. The setup
-is in [store/android/README.md](store/android/README.md). What the app does with
-data is in [PRIVACY.md](PRIVACY.md).
+A tag such as `v0.2.0` on `main` builds a signed APK and puts it on a GitHub
+release. The setup is in [docs/release.md](docs/release.md). What the app does
+with data is in [PRIVACY.md](PRIVACY.md).
 
 ## Development
 

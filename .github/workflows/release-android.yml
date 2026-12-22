@@ -1,6 +1,5 @@
-# A tag v1.2.3 on main becomes a signed APK on a GitHub release, and an app
-# bundle for Google Play as a workflow artifact. Nothing is uploaded to Play.
-# The setup is in store/android/README.md.
+# A tag v1.2.3 on main becomes a signed APK on a GitHub release.
+# The setup is in docs/release.md.
 name: release android
 
 on:
@@ -61,20 +60,17 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon lintDebug testDebugUnitTest assembleRelease bundleRelease
+        run: ./gradlew --no-daemon lintDebug testDebugUnitTest assembleRelease
       - name: remove the key
         if: always()
         run: rm -f "$RUNNER_TEMP/release.keystore"
-      - name: check the signatures and collect the files
+      - name: check the signature and collect the files
         run: |
           apk=android/app/build/outputs/apk/release/app-release.apk
-          aab=android/app/build/outputs/bundle/release/app-release.aab
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           "$apksigner" verify --print-certs "$apk"
-          grep -q "jar verified" <<<"$(jarsigner -verify "$aab")"
           mkdir release
-          cp "$apk" "release/bitbucket-pocket-$POCKET_VERSION.apk"
-          cp "$aab" "release/bitbucket-pocket-$POCKET_VERSION.aab"
+          cp "$apk" "release/bb-pr-pocket-$POCKET_VERSION.apk"
           (cd release && sha256sum ./*.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
