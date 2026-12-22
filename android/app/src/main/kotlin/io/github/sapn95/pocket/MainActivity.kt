@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.webkit.CookieManager
@@ -234,6 +235,7 @@ class MainActivity : Activity() {
 
         /** Android took the memory of the page away. Without this the whole app would end. */
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            (view.parent as? ViewGroup)?.removeView(view)
             view.destroy()
             recreate()
             return true

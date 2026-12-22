@@ -367,6 +367,17 @@ it("the page comes by itself once the server can be reached", async ({ page, ser
   await expect(page.getByText(pr.title)).toBeVisible({ timeout: 9000 });
 });
 
+it("a sign-in that covers only a part does not loop", async ({ page, server }) => {
+  server.hook = ({ path, json }) => {
+    if (path === `${base}/activities`) json(401, {});
+    return path === `${base}/activities`;
+  };
+  await server.open("#/pr/EX/demo/7");
+  await page.waitForURL(`${server.origin}/login?next=/dashboard`);
+  await server.open("#/pr/EX/demo/7");
+  await expect(page.getByText("Signing in did not work.")).toBeVisible();
+});
+
 it("a pull request without its comments says so", async ({ page, server }) => {
   server.missing.add(`${base}/activities`);
   await server.open("#/pr/EX/demo/7");

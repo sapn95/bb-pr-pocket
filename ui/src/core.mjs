@@ -236,6 +236,7 @@ const MAX_WAIT_MS = 5000;
 export function retryDelay(attempt, status, retryAfter) {
   if (attempt >= 2 || ![0, 429, 502, 503, 504].includes(status)) return null;
   const asked = Number(retryAfter ?? 0) * 1000;
-  if (asked > MAX_WAIT_MS) return null;
+  // The header may also hold a date. That is never about a few seconds.
+  if (Number.isNaN(asked) || asked > MAX_WAIT_MS) return null;
   return asked > 0 ? asked : 500 * 3 ** attempt;
 }

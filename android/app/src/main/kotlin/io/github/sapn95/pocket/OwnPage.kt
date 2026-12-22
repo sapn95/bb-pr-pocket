@@ -12,7 +12,7 @@ class OwnPage(server: String, private val script: String) {
 
     /** Runs on every page of the server, and leaves all but the dashboard alone. */
     val redirect = """
-        if (window.top === window && location.pathname === new URL("$server/dashboard").pathname &&
+        if (window.top === window && location.pathname.replace(/\/$/, "") === new URL("$server/dashboard").pathname &&
             location.search !== "?pocket") location.replace("$address");
     """.trimIndent()
 

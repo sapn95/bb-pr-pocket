@@ -183,10 +183,7 @@ function start() {
         retryAfter = response.headers.get("Retry-After");
         const isJson = /json/.test(response.headers.get("Content-Type"));
         const data = isJson ? await response.json() : null;
-        if (response.ok && isJson) {
-          sessionStorage.removeItem("pocket-sign-in");
-          return data;
-        }
+        if (response.ok && isJson) return data;
         if (response.ok) throw new Failed("The server sent something else than data.", 200);
         throw new Failed(explain(response.status, data?.errors?.[0]?.message), response.status);
       } catch (error) {
@@ -212,6 +209,7 @@ function start() {
     const known = recent.get(path);
     if (known && Date.now() - known.at < FRESH_MS) return known.answer;
     const answer = request(path);
+    for (const [old, { at }] of recent) if (Date.now() - at >= FRESH_MS) recent.delete(old);
     recent.set(path, { at: Date.now(), answer });
     answer.catch(() => recent.delete(path));
     return answer;
@@ -233,8 +231,12 @@ function start() {
     // With the commit on screen, the server refuses if a newer one has arrived.
     const lastReviewedCommit = pr.fromRef.latestCommit;
     const path = `${prApi(route)}/participants/${encodeURIComponent(user.slug)}`;
-    recent.clear();
-    await request(path, "PUT", { status, lastReviewedCommit });
+    try {
+      await request(path, "PUT", { status, lastReviewedCommit });
+    } finally {
+      // Also after a failure: the server may have saved it before the connection broke.
+      recent.clear();
+    }
   }
 
   async function getAll(path) {
