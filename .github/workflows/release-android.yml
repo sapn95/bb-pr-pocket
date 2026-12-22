@@ -97,4 +97,4 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" --repo "$REPO" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --repo "$REPO" --verify-tag --generate-notes
-          gh release upload "$GITHUB_REF_NAME" --repo "$REPO" release/*.apk release/SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" --repo "$REPO" release/*.apk release/SHA256SUMS --clobber

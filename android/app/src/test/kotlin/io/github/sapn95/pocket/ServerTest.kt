@@ -17,7 +17,7 @@ class ServerTest {
 
     @Test
     fun refusesEverythingElse() {
-        listOf("", "http://git.example.com", "javascript:alert(1)", "https://user@git.example.com", "a b")
+        listOf("", "http://git.example.com", "javascript:alert(1)", "https://user@git.example.com", "a b", "a.example:70000")
             .forEach { assertNull(it, parseServer(it)) }
     }
 }

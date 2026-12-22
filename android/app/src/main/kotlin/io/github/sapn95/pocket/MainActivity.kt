@@ -138,6 +138,9 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         if (::web.isInitialized && web.canGoBack()) {
             web.goBack()
+        } else if (::web.isInitialized && web.url?.let { Uri.parse(it).path?.endsWith("/dashboard") } == false) {
+            // Stuck on a sign-in page, where the app has no button of its own.
+            askForServer()
         } else {
             @Suppress("DEPRECATION")
             super.onBackPressed()

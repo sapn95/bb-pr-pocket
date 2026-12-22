@@ -20,6 +20,7 @@ test("links: in the app, in the browser, or not at all", () => {
     linkTarget("https://e.com/?a=1&amp;b=2", server),
     "pocket://open?url=https%3A%2F%2Fe.com%2F%3Fa%3D1%26b%3D2",
   );
+  assert.match(linkTarget(`${server}/projects/%E0/repos/demo`, server), /^pocket:/);
   // The same words on another host are another page.
   assert.match(
     linkTarget("https://git.example.com.evil.org/projects/EX/repos/demo", server),

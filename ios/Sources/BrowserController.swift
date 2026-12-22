@@ -2,7 +2,7 @@ import UIKit
 import WebKit
 
 /// Opens the server's dashboard and injects the shared UI into it. Everything else is in ui/.
-final class BrowserController: UIViewController, WKNavigationDelegate {
+final class BrowserController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private static let key = "server"
     private let web = WKWebView()
 
@@ -11,6 +11,7 @@ final class BrowserController: UIViewController, WKNavigationDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         web.navigationDelegate = self
+        web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
         web.isOpaque = false
         web.backgroundColor = .systemBackground
@@ -20,6 +21,22 @@ final class BrowserController: UIViewController, WKNavigationDelegate {
         super.viewDidAppear(animated)
         guard web.url == nil, presentedViewController == nil else { return }
         if let server = saved { open(server) } else { askForServer() }
+    }
+
+    /// The way out when a sign-in page leads nowhere: shake the phone.
+    override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
+        if motion == .motionShake { askForServer() }
+    }
+
+    /// Sign-in pages may ask for a new window. There is only this one.
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for action: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        webView.load(action.request)
+        return nil
     }
 
     private var saved: Server? { UserDefaults.standard.string(forKey: Self.key).flatMap(Server.init) }
