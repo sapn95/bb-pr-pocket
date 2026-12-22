@@ -8,10 +8,11 @@ Review pull requests from Bitbucket Data Center on your phone.
 
 - See what waits for your review, and read the changes.
 - Approve, take it back, or mark a pull request as needing work.
+- Merge, or see what still stands in the way.
 - Look through repositories, branches and files, and search the code.
 - Light and dark mode follow the phone.
 
-You cannot comment or merge yet. Bitbucket Cloud (bitbucket.org) does not work.
+You cannot comment yet. Bitbucket Cloud (bitbucket.org) does not work.
 
 ## Install on Android
 

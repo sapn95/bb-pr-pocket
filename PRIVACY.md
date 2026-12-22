@@ -17,8 +17,8 @@ account with us, no analytics, no advertising and no crash reporting service.
   app.
 - **What your server shows you.** Pull requests, comments, code, repository
   names and user names are loaded from your server and displayed.
-- **Your review.** When you approve, take back an approval or mark a pull
-  request as needing work, the app sends that to your server.
+- **Your review.** When you approve, take back an approval, mark a pull request
+  as needing work or merge it, the app sends that to your server.
 
 ## Who receives data
 
