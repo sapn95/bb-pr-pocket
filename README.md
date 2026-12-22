@@ -1,88 +1,68 @@
 # BB PR Pocket
 
-A small phone client for Bitbucket Data Center, for Android and iOS. It shows
-your pull requests with their diffs, and lets you look through repositories,
-branches and files and search the code. Dark mode follows the phone.
+Review pull requests from Bitbucket Data Center on your phone.
 
-You can approve a pull request, take that back, or mark it as needing work. If
-the build is not green, the app asks first. If somebody has pushed since you
-opened the pull request, the server refuses. You cannot comment or merge yet.
+| To review | Pull request | Changes | Repositories |
+| --- | --- | --- | --- |
+| ![List of pull requests with their build state](docs/images/inbox.png) | ![Description, files, reviewers and the Approve button](docs/images/pull-request.png) | ![Changes in one file](docs/images/diff.png) | ![Recent projects and repositories](docs/images/repositories.png) |
 
-This is an independent project, not affiliated with or endorsed by Atlassian.
-Bitbucket is a trademark of Atlassian.
+- See what waits for your review, and read the changes.
+- Approve, take it back, or mark a pull request as needing work.
+- Look through repositories, branches and files, and search the code.
+- Light and dark mode follow the phone.
 
-## How it works
+You cannot comment or merge yet. Bitbucket Cloud (bitbucket.org) does not work.
 
-There is no backend and no access token. You sign in on your server's own pages
-in a WebView, the way you always do, single sign-on included. The interface then
-calls the REST API with the session you just opened. Sign-in pages are left alone.
+## Install on Android
 
-On Android the app answers for the page `<your server>/dashboard?pocket` itself,
-so Bitbucket's own dashboard is not loaded. On iOS it replaces the dashboard.
+1. Open the [latest release](https://github.com/sapn95/bb-pr-pocket/releases/latest)
+   on your phone and tap the file that ends in `.apk`.
+2. Open the downloaded file. If Android asks, allow your browser to install apps.
+3. Tap **Install**.
 
-Both apps run the same script. All of the interface is in `ui/`; `android/`
-and `ios/` only hold the WebView, the question for the server address and the
-error dialogs.
+**Updates:** with [Obtainium](https://github.com/ImranR98/Obtainium) the app
+stays up to date. Tap **Add App** there and enter
+`https://github.com/sapn95/bb-pr-pocket`.
 
-The session stays in the WebView of the app. The app talks to your server and
-to the pages your server sends you to for signing in, and to nothing else. Images
-in descriptions and comments are therefore shown as their alternative text, and
-links to other sites open in the phone's browser.
+You need Android 11 or newer.
 
-## Limits
+## iPhone
 
-- The server needs https with a certificate that the phone trusts.
-- Some companies do not allow signing in from a WebView, or only on managed
-  phones. In that case the app cannot help.
-- Stuck on a sign-in page? Go back on Android, or shake the iPhone, to enter
-  another server.
-- Passkeys and security keys may not work in a WebView. Other ways to sign in do.
-- Code search needs the search server that comes with Bitbucket.
-- Written against the REST API of Bitbucket Data Center 9.4.
+There is no download for the iPhone yet. If you have a Mac with Xcode, you can
+[build the app yourself](docs/development.md#ios).
 
-## Install
+## First start
 
-Android: install [Obtainium](https://github.com/ImranR98/Obtainium) and add
-`https://github.com/sapn95/bb-pr-pocket`. It installs the signed APK from the
-latest release and tells you about updates. You can also download the APK from
-the [releases](https://github.com/sapn95/bb-pr-pocket/releases) yourself.
+1. Enter the address of your Bitbucket server, for example
+   `bitbucket.example.com`.
+2. Sign in the way you always do, single sign-on included.
+3. Your pull requests appear.
 
-The `ci` workflow also keeps a debug APK for every run. It is signed with a
-different key, so remove it before you install a release.
+## If something does not work
 
-For iOS, build it with Xcode and your own signing team:
+| What you see | What to do |
+| --- | --- |
+| No connection to the server | Check the network. Does your company need a VPN? The app tries again by itself. |
+| The sign-in page leads nowhere | Go back on Android, or shake the iPhone, to enter another address. |
+| A passkey or security key does not work | Choose another way to sign in. They often do not work inside an app. |
+| Your company refuses the sign-in | Some companies only allow managed phones or their own apps. The app cannot change that. |
+| The phone does not trust the certificate | Ask your IT department. The server needs https with a certificate your phone knows. |
+| Code search is not available | Your server runs without Bitbucket's search server. |
+| Android refuses an update | An app from another source is installed. Remove it, then install again. |
 
-```sh
-cd ui && npm ci && npm run build
-cd ../ios && brew install xcodegen && xcodegen generate
-open BBPRPocket.xcodeproj
-```
+Something else? [Open an issue](https://github.com/sapn95/bb-pr-pocket/issues).
+Issues are public, so leave out names and data of your company.
 
-## Releases
+## Your data
 
-A tag such as `v0.2.0` on `main` builds a signed APK and puts it on a GitHub
-release. The setup is in [docs/release.md](docs/release.md). What the app does
-with data is in [PRIVACY.md](PRIVACY.md).
+The app talks to your server and its sign-in pages, and to nobody else. There is
+no account, no tracking and no server in between. Your session stays on the
+phone. More in the [privacy policy](PRIVACY.md).
 
-## Development
+## For developers
 
-```sh
-cd ui
-npm ci
-npx playwright install chromium webkit
-npm run gate
-```
+[How it works and how to build it](docs/development.md) ·
+[How to make a release](docs/release.md)
 
-`npm run gate` checks the format, runs the unit tests, builds `ui/dist/pocket.js`
-and runs the app against a stand-in server in Chromium and WebKit, the engines
-behind the two WebViews.
-
-The Android app needs a JDK 21 and the Android SDK:
-
-```sh
-cd android && ./gradlew lintDebug testDebugUnitTest assembleDebug
-```
-
-## License
-
-MIT
+BB PR Pocket is an independent project, not affiliated with or endorsed by
+Atlassian. Bitbucket is a trademark of Atlassian. License: [MIT](LICENSE).
