@@ -50,6 +50,13 @@ cd ../ios && brew install xcodegen && xcodegen generate
 open BitbucketPocket.xcodeproj
 ```
 
+## Releases
+
+A tag such as `v0.2.0` on `main` runs the `release android` workflow. It builds
+a signed APK for the GitHub release and an app bundle for Google Play. The setup
+is in [store/android/README.md](store/android/README.md). What the app does with
+data is in [PRIVACY.md](PRIVACY.md).
+
 ## Development
 
 ```sh

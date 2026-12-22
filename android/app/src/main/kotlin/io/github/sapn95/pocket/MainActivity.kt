@@ -103,8 +103,23 @@ class MainActivity : Activity() {
                     open(server)
                 }
             }
+            .setNeutralButton(R.string.privacy) { _, _ ->
+                openOutside(getString(R.string.privacy_url))
+                askForServer()
+            }
             .apply { if (current != null) setNegativeButton(R.string.cancel, null) }
             .show()
+    }
+
+    private fun openOutside(address: String?) {
+        val url = Uri.parse(address ?: return)
+        if (url.scheme != "https" && url.scheme != "http") return
+        val intent = Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE)
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.no_browser, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun forgetSession() {
@@ -139,17 +154,6 @@ class MainActivity : Activity() {
                 }
             }
             return request.url.scheme != "https"
-        }
-
-        private fun openOutside(address: String?) {
-            val url = Uri.parse(address ?: return)
-            if (url.scheme != "https" && url.scheme != "http") return
-            val intent = Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE)
-            try {
-                startActivity(intent)
-            } catch (_: ActivityNotFoundException) {
-                Toast.makeText(this@MainActivity, R.string.no_browser, Toast.LENGTH_LONG).show()
-            }
         }
 
         override fun onReceivedError(
