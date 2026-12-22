@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+test-results/
+build/
+.gradle/
+.kotlin/
+local.properties
+*.xcodeproj/
+DerivedData/
+.DS_Store

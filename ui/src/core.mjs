@@ -1,0 +1,168 @@
+// Everything that can be decided without a DOM or a network.
+
+/** The app takes over exactly one page, `<server>/dashboard`. Login pages stay untouched. */
+export function contextOf(loc, origin) {
+  if (loc.origin !== origin) return null;
+  const match = /^(.*)\/dashboard\/?$/.exec(loc.pathname);
+  return match ? match[1] : null;
+}
+
+export const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
+
+/** Where a hash such as `#/repo/KEY/slug/files/src?at=main` leads. Unknown ones lead home. */
+export function parseRoute(hash) {
+  const [path, query = ""] = hash.replace(/^#\/?/, "").split("?");
+  const params = new URLSearchParams(query);
+  const home = { view: "inbox", tab: "review" };
+  let parts;
+  try {
+    parts = path.split("/").map(decodeURIComponent);
+  } catch {
+    return home;
+  }
+  const [kind, project, repo, third, ...rest] = parts;
+  if (kind === "mine") return { view: "inbox", tab: "mine" };
+  if (kind === "repos") return { view: "repos" };
+  if (kind === "search") return { view: "search", query: params.get("q") ?? "" };
+  if (!project || !repo) return home;
+  if (kind === "pr" && /^\d+$/.test(third ?? "")) {
+    const pr = { project, repo, id: third };
+    return rest.length ? { view: "diff", ...pr, path: rest.join("/") } : { view: "pr", ...pr };
+  }
+  if (kind === "repo") {
+    const tab = ["prs", "files"].includes(third) ? third : "branches";
+    return { view: "repo", project, repo, tab, path: rest.join("/"), at: params.get("at") };
+  }
+  return home;
+}
+
+export function prHash({ project, repo, id }, path) {
+  const base = `#/pr/${encodeURIComponent(project)}/${encodeURIComponent(repo)}/${id}`;
+  return path ? `${base}/${encodePath(path)}` : base;
+}
+
+export function repoHash({ project, repo }, tab = "branches", path = "", at = null) {
+  const base = `#/repo/${encodeURIComponent(project)}/${encodeURIComponent(repo)}/${tab}`;
+  return `${base}${path ? `/${encodePath(path)}` : ""}${at ? `?at=${encodeURIComponent(at)}` : ""}`;
+}
+
+export const repoApi = ({ project, repo }) =>
+  `/rest/api/latest/projects/${encodeURIComponent(project)}/repos/${encodeURIComponent(repo)}`;
+
+export const prApi = (pr) => `${repoApi(pr)}/pull-requests/${pr.id}`;
+
+export const refOf = (pr) => ({
+  project: pr.toRef.repository.project.key,
+  repo: pr.toRef.repository.slug,
+  id: String(pr.id),
+});
+
+/** One verdict for a commit. A failure outranks a running build, which outranks a success. */
+export function buildState(stats) {
+  if (!stats) return "unknown";
+  if (stats.failed || stats.cancelled) return "failed";
+  if (stats.inProgress) return "running";
+  if (stats.unknown) return "unknown";
+  return stats.successful ? "passed" : "none";
+}
+
+export function ago(then, now) {
+  const minutes = Math.max(0, Math.floor((now - then) / 60000));
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} h`;
+  return `${Math.floor(minutes / 1440)} d`;
+}
+
+const pathText = (path) => (typeof path === "string" ? path : (path?.toString ?? ""));
+
+export function changeOf(change) {
+  const path = pathText(change.path);
+  const from = change.srcPath ? pathText(change.srcPath) : null;
+  return { path, from: from === path ? null : from, type: change.type };
+}
+
+/** Turns one file of a Bitbucket diff into the rows the diff view prints. */
+export function diffRows(diff) {
+  const rows = [];
+  for (const hunk of diff.hunks ?? []) {
+    rows.push({
+      kind: "hunk",
+      text: `@@ -${hunk.sourceLine},${hunk.sourceSpan} +${hunk.destinationLine},${hunk.destinationSpan} @@`,
+    });
+    for (const segment of hunk.segments ?? []) {
+      const kind = { ADDED: "add", REMOVED: "del" }[segment.type] ?? "ctx";
+      for (const line of segment.lines) {
+        rows.push({
+          kind,
+          oldNo: kind === "add" ? null : line.source,
+          newNo: kind === "del" ? null : line.destination,
+          text: line.line,
+          commentIds: line.commentIds ?? [],
+        });
+      }
+    }
+  }
+  return rows;
+}
+
+/** Flattens a comment and its replies, keeping how deep each one sits. */
+export function flattenComment(comment, depth = 0) {
+  return [
+    { ...comment, depth },
+    ...(comment.comments ?? []).flatMap((reply) => flattenComment(reply, depth + 1)),
+  ];
+}
+
+/** Bitbucket lists one activity per comment AND per reply, so keep thread roots only. */
+export function threadsOf(activities) {
+  const threads = new Map();
+  for (const activity of activities) {
+    if (activity.action !== "COMMENTED" || activity.commentAction !== "ADDED") continue;
+    threads.set(activity.comment.id, {
+      where: activity.commentAnchor?.path ? pathText(activity.commentAnchor.path) : null,
+      line: activity.commentAnchor?.line ?? null,
+      comments: flattenComment(activity.comment),
+    });
+  }
+  for (const thread of [...threads.values()]) {
+    for (const reply of thread.comments.slice(1)) threads.delete(reply.id);
+  }
+  return [...threads.values()];
+}
+
+/** Branch facts come from plugins, any of which a server may lack. */
+export function branchOf(branch) {
+  const find = (name) =>
+    Object.entries(branch.metadata ?? {}).find(([key]) => key.endsWith(`:${name}`))?.[1];
+  const distance = find("ahead-behind-metadata-provider");
+  const builds = find("build-status-metadata");
+  return {
+    name: branch.displayId,
+    ref: branch.id,
+    isDefault: Boolean(branch.isDefault),
+    time: find("latest-commit-metadata")?.committerTimestamp ?? null,
+    distance: distance ? `${distance.ahead} ahead, ${distance.behind} behind` : null,
+    build: builds ? buildState(builds) : "none",
+    pr: find("outgoing-pull-request-metadata")?.pullRequest?.id ?? null,
+  };
+}
+
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+const unescape = (text) =>
+  text.replace(/&(?:#x([\da-f]+)|#(\d+)|(\w+));/gi, (all, hex, dec, name) => {
+    if (name) return ENTITIES[name] ?? all;
+    const code = parseInt(hex ?? dec, hex ? 16 : 10);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : all;
+  });
+
+/** The search answers with HTML. Cut it into plain pieces, so that it never has to be markup. */
+export function hitPieces(html) {
+  return html
+    .split(/(<em>.*?<\/em>)/)
+    .filter(Boolean)
+    .map((piece) => {
+      const inner = /^<em>(.*)<\/em>$/.exec(piece);
+      return { text: unescape(inner ? inner[1] : piece), hit: Boolean(inner) };
+    });
+}
