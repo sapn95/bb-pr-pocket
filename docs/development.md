@@ -20,6 +20,8 @@ The app is written against the REST API of Bitbucket Data Center 9.4.
 
 ## Interface
 
+Every block of commands on this page starts in the root of the repository.
+
 ```sh
 cd ui
 npm ci
@@ -46,8 +48,8 @@ with a different key, so remove it before you install a release.
 
 ## iOS
 
-You need Xcode and, for a real iPhone, an Apple ID. With a free one the app
-stops after seven days and has to be installed again.
+You need Xcode, [Homebrew](https://brew.sh) and, for a real iPhone, an Apple ID.
+With a free one the app stops after seven days and has to be installed again.
 
 ```sh
 cd ui && npm ci && npm run build
