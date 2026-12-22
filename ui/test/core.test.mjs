@@ -182,3 +182,17 @@ test("search hits become plain text", () => {
     { text: "''&bogus;&#x110000;", hit: false },
   ]);
 });
+
+test("folders come first and keep their order", () => {
+  const entries = ["FILE a", "DIRECTORY b", "SUBMODULE c", "DIRECTORY d"].map((entry) => {
+    const [type, name] = entry.split(" ");
+    return { type, name };
+  });
+  assert.equal(
+    core
+      .foldersFirst(entries)
+      .map((entry) => entry.name)
+      .join(""),
+    "bdac",
+  );
+});

@@ -140,6 +140,12 @@ it("inbox, pull request and diff", async ({ page, server }) => {
   // The style has to survive the CSP.
   await expect(page.locator("a.item")).toHaveCSS("padding-left", "16px");
 
+  // The label belongs right under its icon.
+  const tab = page.getByRole("link", { name: "Search" });
+  const icon = await tab.locator("svg").boundingBox();
+  const label = await tab.locator("span").boundingBox();
+  expect(label.y - (icon.y + icon.height)).toBeLessThan(6);
+
   await page.getByText(pr.title).click();
   await expect(page.getByText("✓ Approved")).toBeVisible();
   await page.getByRole("link", { name: "src/new.txt move from src/old.txt" }).click();

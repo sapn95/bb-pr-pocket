@@ -166,3 +166,6 @@ export function hitPieces(html) {
       return { text: unescape(inner ? inner[1] : piece), hit: Boolean(inner) };
     });
 }
+
+export const foldersFirst = (entries) =>
+  [...entries].sort((a, b) => (b.type === "DIRECTORY") - (a.type === "DIRECTORY"));

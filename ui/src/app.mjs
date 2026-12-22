@@ -7,6 +7,7 @@ import {
   diffRows,
   encodePath,
   flattenComment,
+  foldersFirst,
   hitPieces,
   parseRoute,
   prApi,
@@ -48,8 +49,8 @@ function start() {
     .seg a { display: flex; flex: 1; align-items: center; justify-content: center; min-height: 46px; border-bottom: 3px solid transparent; color: var(--dim); font-size: 15px; text-decoration: none; }
     .seg a[aria-current] { border-color: var(--link); color: var(--fg); font-weight: 600; }
     .tabs { position: fixed; right: 0; bottom: 0; left: 0; z-index: 2; display: flex; padding-bottom: env(safe-area-inset-bottom); background: var(--card); border-top: 1px solid var(--line); }
-    .tabs a, .tabs span { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 56px; color: var(--dim); font-size: 12px; text-decoration: none; }
-    .tabs a[aria-current] { color: var(--link); font-weight: 600; } .tabs.step a, .tabs.step span { font-size: 15px; } .tabs.step a { color: var(--link); }
+    .tabs a, .tabs > span { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 56px; color: var(--dim); font-size: 12px; text-decoration: none; }
+    .tabs a[aria-current] { color: var(--link); font-weight: 600; } .tabs.step a, .tabs.step > span { font-size: 15px; } .tabs.step a { color: var(--link); }
     main { max-width: 900px; margin: 0 auto; padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
     .field { padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); } label { display: block; margin-bottom: 4px; color: var(--dim); font-size: 13px; }
     input { width: 100%; height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 6px; background: var(--card); color: var(--fg); font: inherit; }
@@ -511,7 +512,7 @@ function start() {
     if (data.binary) return [...rows, message("Binary file, no preview.")];
     if (data.children) {
       rows.push(
-        ...data.children.values.map(({ type, path }) => {
+        ...foldersFirst(data.children.values).map(({ type, path }) => {
           const name = path.toString;
           const full = route.path ? `${route.path}/${name}` : name;
           return item({
