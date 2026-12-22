@@ -138,6 +138,16 @@ jobs:
             jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')"
           xcodebuild test -project BBPRPocket.xcodeproj -scheme BBPRPocket \
             -destination "id=$device" -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO
+          echo "SIMULATOR=$device" >> "$GITHUB_ENV"
+      - name: open the app
+        run: ios/smoke/run.sh "$SIMULATOR"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: simulator-pictures
+          path: |
+            ios/smoke/out/*.png
+            ios/smoke/out/*.log
 
   workflows:
     name: lint workflows
