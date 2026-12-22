@@ -171,6 +171,16 @@ class MainActivity : Activity() {
         CookieManager.getInstance().flush()
     }
 
+    /** Android rebuilds the app, for example for another text size. Without this the old page runs on. */
+    override fun onDestroy() {
+        question?.dismiss()
+        if (::web.isInitialized) {
+            (web.parent as? ViewGroup)?.removeView(web)
+            web.destroy()
+        }
+        super.onDestroy()
+    }
+
     @Deprecated("The predictive back gesture is switched off in the manifest.")
     @SuppressLint("GestureBackNavigation")
     override fun onBackPressed() {
@@ -235,8 +245,6 @@ class MainActivity : Activity() {
 
         /** Android took the memory of the page away. Without this the whole app would end. */
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-            (view.parent as? ViewGroup)?.removeView(view)
-            view.destroy()
             recreate()
             return true
         }
