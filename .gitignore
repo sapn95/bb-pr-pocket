@@ -9,3 +9,6 @@ local.properties
 *.xcodeproj/
 DerivedData/
 .DS_Store
+*.jks
+*.keystore
+*.p12
