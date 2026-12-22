@@ -14,3 +14,4 @@ DerivedData/
 *.p12
 android/smoke/out/
 android/app/src/debug/
+ios/smoke/out/
