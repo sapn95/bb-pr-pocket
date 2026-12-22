@@ -12,3 +12,5 @@ DerivedData/
 *.jks
 *.keystore
 *.p12
+android/smoke/out/
+android/app/src/debug/
