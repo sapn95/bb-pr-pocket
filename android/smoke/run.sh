@@ -13,7 +13,9 @@ echo '<map><string name="server">https://10.0.2.2:8443</string></map>' |
   adb shell "run-as $app sh -c 'cat > shared_prefs/pocket.xml'"
 adb shell am start -W -n "$app/.MainActivity"
 shot 2 1-start
-shot 10 2-settled
+# The network of a fresh emulator comes late. The app has to notice by itself.
+for _ in $(seq 30); do grep -q 'dashboard/pull-requests' out/server.log && break; sleep 2; done
+shot 6 2-settled
 read -r width height < <(adb shell wm size | sed -E 's/.*: ([0-9]+)x([0-9]+).*/\1 \2/')
 swipe() { adb shell input swipe $((width / 2)) $((height * 7 / 10)) $((width / 2)) $((height * 3 / 10)) 200; }
 swipe; shot 0 3-scrolling

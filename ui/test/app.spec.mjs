@@ -355,6 +355,18 @@ it("no connection says so, and the app does not repeat a review", async ({ page,
   expect(sent).toBe(1);
 });
 
+it("the page comes by itself once the server can be reached", async ({ page, server }) => {
+  let down = true;
+  server.hook = ({ request }) => {
+    if (down) request.socket.destroy();
+    return down;
+  };
+  await server.open();
+  await expect(page.getByRole("alert")).toContainText("No connection to the server.");
+  down = false;
+  await expect(page.getByText(pr.title)).toBeVisible({ timeout: 9000 });
+});
+
 it("a pull request without its comments says so", async ({ page, server }) => {
   server.missing.add(`${base}/activities`);
   await server.open("#/pr/EX/demo/7");

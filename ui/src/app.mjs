@@ -43,6 +43,7 @@ function start() {
   const TIMEOUT_MS = 20000;
   const SLOW_MS = 5000;
   const FRESH_MS = 60000;
+  const RECONNECT_MS = 5000;
   // The Android app serves an empty page of its own here. Elsewhere this is Bitbucket's page.
   const ownPage = location.search === "?pocket";
   const CSS = `
@@ -877,10 +878,10 @@ function start() {
   const views = { inbox, pr: pullRequest, diff: fileDiff, repos, project, repo, search };
   let latest = 0;
 
-  async function render() {
+  async function render(quiet = false) {
     const mine = ++latest;
     const route = parseRoute(location.hash);
-    root.replaceChildren(...frame(route, waiting()));
+    if (!quiet) root.replaceChildren(...frame(route, waiting()));
     let nodes;
     try {
       nodes = await views[route.view](route);
@@ -888,6 +889,8 @@ function start() {
       if (mine !== latest) return;
       if (error instanceof SignedOut && signIn()) return;
       nodes = frame(route, failed(error, reload));
+      // A VPN often comes up a little later. The message stays until there is an answer.
+      if (error.status === 0) setTimeout(() => mine === latest && render(true), RECONNECT_MS);
     }
     // A slow answer must not paint over the page the user has moved on to.
     if (mine === latest) root.replaceChildren(...nodes);
