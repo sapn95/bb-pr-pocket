@@ -7,6 +7,7 @@ import {
   contextOf,
   diffRows,
   encodePath,
+  explain,
   flattenComment,
   foldersFirst,
   hitPieces,
@@ -19,6 +20,7 @@ import {
   refOf,
   repoApi,
   repoHash,
+  retryDelay,
   reviewActions,
   threadsOf,
 } from "./core.mjs";
@@ -33,6 +35,11 @@ function start() {
   const PAGE_LIMIT = 100;
   const MAX_PAGES = 10;
   const LOGIN_RETRY_MS = 15000;
+  const TIMEOUT_MS = 20000;
+  const SLOW_MS = 5000;
+  const FRESH_MS = 60000;
+  // The Android app serves an empty page of its own here. Elsewhere this is Bitbucket's page.
+  const ownPage = location.search === "?pocket";
   const CSS = `
     :host { all: initial; position: fixed; inset: 0; display: flex; flex-direction: column; color-scheme: light dark;
       --bg: light-dark(#f3f5f7, #0f1317); --card: light-dark(#fff, #171c22); --fg: light-dark(#16191d, #e6eaee);
@@ -76,7 +83,10 @@ function start() {
     .table { overflow-x: auto; } table { border-collapse: collapse; font-size: 14px; }
     th, td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
     .fold { max-height: 240px; overflow: hidden; } .more { min-height: 44px; padding: 0 12px 0 0; border: 0; background: none; color: var(--link); font: inherit; cursor: pointer; }
-    .more[hidden] { display: none; } .msg { margin: 0; padding: 16px; color: var(--dim); }
+    .more[hidden] { display: none; }
+    .wait { display: flex; align-items: center; gap: 10px; } .wait::before { content: ""; flex: none; width: 18px; height: 18px; border: 2px solid var(--line); border-top-color: var(--link); border-radius: 50%; animation: turn 0.8s linear infinite; }
+    @keyframes turn { to { transform: rotate(1turn); } } @media (prefers-reduced-motion: reduce) { .wait::before { animation-duration: 4s; } }
+    button.btn { background: none; font: inherit; cursor: pointer; } .fail p { margin: 0 0 8px; } .msg { margin: 0; padding: 16px; color: var(--dim); }
     .ref { color: var(--ref); } .good { color: var(--good); font-weight: 600; } .bad { color: var(--bad); font-weight: 600; }
     .hit { margin-top: 6px; padding: 6px 8px; overflow: hidden; background: var(--bg); border-radius: 4px; font-size: 13px; text-overflow: ellipsis; white-space: pre; }
     mark { background: var(--mark); color: inherit; }
@@ -100,9 +110,11 @@ function start() {
    * Chromium then waits for a body that never comes and paints nothing at all.
    */
   function takeOver() {
-    document.open();
-    document.write("<!doctype html><html><head></head><body></body></html>");
-    document.close();
+    if (!ownPage) {
+      document.open();
+      document.write("<!doctype html><html><head></head><body></body></html>");
+      document.close();
+    }
     const viewport = document.createElement("meta");
     viewport.name = "viewport";
     viewport.content = "width=device-width, initial-scale=1, viewport-fit=cover";
@@ -111,7 +123,8 @@ function start() {
     document.body.style.margin = "0";
     document.body.append(mount);
     // open() drops all listeners, so they are added here each time.
-    window.addEventListener("hashchange", render);
+    window.addEventListener("hashchange", () => render());
+    window.addEventListener("online", () => root.querySelector("main > .fail") && render());
     // Chromium can still load the original page over ours. Then take over again.
     for (const event of ["DOMContentLoaded", "load"]) {
       window.addEventListener(event, () => mount.isConnected || takeOver());
@@ -130,29 +143,77 @@ function start() {
   }
 
   class SignedOut extends Error {}
+  /** Status 0 means that no answer came. */
+  class Failed extends Error {
+    constructor(message, status) {
+      super(message);
+      this.status = status;
+    }
+  }
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
   /** The name of the signed-in user. Bitbucket puts it on every answer. */
   let me = null;
 
-  /** The only way to the server. */
+  /** The only way to the server. Only questions are asked twice, never a review. */
   async function request(path, method = "GET", body) {
-    const response = await fetch(context + path, {
-      method,
-      body: body && JSON.stringify(body),
-      credentials: "same-origin",
-      headers: { Accept: "application/json", ...(body && { "Content-Type": "application/json" }) },
-      // A sign-in proxy answers with a redirect to another origin.
-      redirect: "manual",
-    });
-    if (response.type === "opaqueredirect" || response.status === 401) throw new SignedOut();
-    me = response.headers.get("X-AUSERNAME") ?? me;
-    if (!response.ok) {
-      const detail = await response.json().catch(() => null);
-      throw new Error(detail?.errors?.[0]?.message ?? `The server answered ${response.status}.`);
+    for (let attempt = 0; ; attempt++) {
+      let retryAfter;
+      try {
+        const response = await fetch(context + path, {
+          method,
+          body: body && JSON.stringify(body),
+          credentials: "same-origin",
+          headers: {
+            Accept: "application/json",
+            ...(body && { "Content-Type": "application/json" }),
+          },
+          // A sign-in proxy answers with a redirect to another origin.
+          redirect: "manual",
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        if (response.type === "opaqueredirect" || response.status === 401) throw new SignedOut();
+        me = response.headers.get("X-AUSERNAME") ?? me;
+        retryAfter = response.headers.get("Retry-After");
+        const isJson = /json/.test(response.headers.get("Content-Type"));
+        const data = isJson ? await response.json() : null;
+        if (response.ok && isJson) {
+          sessionStorage.removeItem("pocket-sign-in");
+          return data;
+        }
+        if (response.ok) throw new Failed("The server sent something else than data.", 200);
+        throw new Failed(explain(response.status, data?.errors?.[0]?.message), response.status);
+      } catch (error) {
+        if (error instanceof SignedOut) throw error;
+        const failure = error instanceof Failed ? error : noAnswer(error);
+        const late = error.name === "TimeoutError";
+        const wait =
+          late || method === "PUT" ? null : retryDelay(attempt, failure.status, retryAfter);
+        if (wait === null) throw failure;
+        await pause(wait);
+      }
     }
-    return response.json();
   }
-  const get = (path) => request(path);
+
+  function noAnswer(error) {
+    if (error.name === "TimeoutError") return new Failed("The server did not answer in time.", 0);
+    return new Failed("No connection to the server. Check the network or the VPN.", 0);
+  }
+
+  /** Answers of the last minute, so that going back does not wait again. */
+  const recent = new Map();
+  function get(path) {
+    const known = recent.get(path);
+    if (known && Date.now() - known.at < FRESH_MS) return known.answer;
+    const answer = request(path);
+    recent.set(path, { at: Date.now(), answer });
+    answer.catch(() => recent.delete(path));
+    return answer;
+  }
+  function reload() {
+    recent.clear();
+    render();
+  }
 
   /** The only call that changes anything: your own verdict on a pull request. */
   async function review(route, pr, status) {
@@ -166,6 +227,7 @@ function start() {
     // With the commit on screen, the server refuses if a newer one has arrived.
     const lastReviewedCommit = pr.fromRef.latestCommit;
     const path = `${prApi(route)}/participants/${encodeURIComponent(user.slug)}`;
+    recent.clear();
     await request(path, "PUT", { status, lastReviewedCommit });
   }
 
@@ -182,8 +244,8 @@ function start() {
     return { values, complete: false };
   }
 
-  const getBuild = (pr) =>
-    get(
+  const getBuild = (pr, ask = get) =>
+    ask(
       `/rest/build-status/latest/commits/stats/${encodeURIComponent(pr.fromRef.latestCommit)}`,
     ).then(buildState, () => "unknown");
 
@@ -192,6 +254,8 @@ function start() {
     const last = Number(sessionStorage.getItem(key) ?? 0);
     if (Date.now() - last < LOGIN_RETRY_MS) return false;
     sessionStorage.setItem(key, String(Date.now()));
+    // Signing in ends on the first page. This is the way back to where you were.
+    sessionStorage.setItem("pocket-back", location.hash);
     location.assign(`${context}/login?next=/dashboard`);
     return true;
   }
@@ -235,6 +299,32 @@ function start() {
 
   const span = (text, tone) => h("span", { class: tone }, text);
   const message = (text) => h("p", { class: "msg" }, text);
+  /** Says that something is on its way, and after a while that it takes long. */
+  function waiting(text = "Loading …") {
+    const label = span(text);
+    setTimeout(() => (label.textContent = "Still waiting for the server …"), SLOW_MS);
+    return h("p", { class: "msg wait", role: "status" }, label);
+  }
+  /** What went wrong, and what you can do about it. */
+  function failed(error, retry) {
+    const signedOut = error instanceof SignedOut;
+    // Anything else is a bug in this app, and its text helps to find it.
+    const known = signedOut || error instanceof Failed;
+    if (!known) console.error(error);
+    const text = known ? error.message : `The app made a mistake: ${error.message}`;
+    return h(
+      "div",
+      { class: "item fail", role: "alert" },
+      h("p", null, signedOut ? "Signing in did not work." : text),
+      h("button", { class: "btn", onclick: retry }, "Try again"),
+      signedOut
+        ? h("a", { class: "btn", href: `${context}/login?next=/dashboard` }, "Sign in")
+        : null,
+      signedOut || error.status === 0
+        ? h("a", { class: "btn", href: "pocket://server" }, "Change server")
+        : null,
+    );
+  }
   const age = (time) => (time ? span(ago(time, Date.now())) : null);
   const incomplete = (list) =>
     list.complete ? null : message(`Only the first ${list.values.length} are shown.`);
@@ -246,6 +336,12 @@ function start() {
     unknown: [null, "Build unknown"],
   };
   const buildBadge = (state) => span(BUILD[state][1], BUILD[state][0]);
+
+  function liveBadge(pr) {
+    const badge = span("Build …");
+    getBuild(pr).then((state) => badge.replaceWith(buildBadge(state)));
+    return badge;
+  }
 
   function item({ title, href, sub, meta, mono, isRef }, ...more) {
     return h(
@@ -267,11 +363,7 @@ function start() {
         { class: back ? "sub" : null },
         back ? h("a", { class: "icon", href: back, "aria-label": "Back" }, icon("back")) : null,
         h("div", null, h("h1", null, title), sub ? h("div", { class: "dim mono ref" }, sub) : null),
-        h(
-          "button",
-          { class: "icon", onclick: () => render(), "aria-label": "Reload" },
-          icon("reload"),
-        ),
+        h("button", { class: "icon", onclick: reload, "aria-label": "Reload" }, icon("reload")),
       ),
       tabs
         ? h(
@@ -311,12 +403,17 @@ function start() {
     let timer;
     async function update() {
       const mine = ++turn;
+      // The old list under a new word would mislead.
+      const slow = setTimeout(() => mine === turn && list.replaceChildren(waiting()), 400);
       let nodes;
       try {
         nodes = await load(input.value.trim());
       } catch (error) {
+        if (mine !== turn) return;
         if (error instanceof SignedOut && signIn()) return;
-        nodes = [message(`That did not work: ${error.message}`)];
+        nodes = [failed(error, update)];
+      } finally {
+        clearTimeout(slow);
       }
       if (mine === turn) list.replaceChildren(...nodes.flat(2).filter(Boolean));
     }
@@ -324,16 +421,12 @@ function start() {
       clearTimeout(timer);
       timer = setTimeout(update, 300);
     });
-    return update().then(() => [
-      h("div", { class: "field" }, h("label", { for: "finder" }, label), input),
-      list,
-    ]);
+    update();
+    return [h("div", { class: "field" }, h("label", { for: "finder" }, label), input), list];
   }
 
   function prItem(pr) {
     const ref = refOf(pr);
-    const badge = span("Build …");
-    getBuild(pr).then((state) => badge.replaceWith(buildBadge(state)));
     const { commentCount = 0, openTaskCount = 0 } = pr.properties ?? {};
     return item({
       title: pr.title,
@@ -342,7 +435,7 @@ function start() {
       meta: [
         span(pr.author.user.displayName),
         age(pr.updatedDate),
-        badge,
+        liveBadge(pr),
         pr.draft ? span("Draft") : null,
         commentCount ? span(`${commentCount} comments`) : null,
         openTaskCount ? span(`${openTaskCount} open tasks`, "bad") : null,
@@ -363,19 +456,18 @@ function start() {
     });
   }
 
+  const inboxTop = ({ tab }) =>
+    top({ title: "Pull requests" }, [
+      ["To review", "#/review", tab !== "mine"],
+      ["Mine", "#/mine", tab === "mine"],
+    ]);
+
   async function inbox(route) {
     const mine = route.tab === "mine";
     const list = await getAll(
       `/rest/api/latest/dashboard/pull-requests?state=OPEN&order=NEWEST&role=${mine ? "AUTHOR" : "REVIEWER"}`,
     );
-    return [
-      top({ title: "Pull requests" }, [
-        ["To review", "#/review", !mine],
-        ["Mine", "#/mine", mine],
-      ]),
-      h("main", null, await prFinder(list)),
-      tabBar("pr"),
-    ];
+    return [inboxTop(route), h("main", null, prFinder(list)), tabBar("pr")];
   }
 
   const commentView = (comment) =>
@@ -400,16 +492,20 @@ function start() {
     const button = (label, main, onclick) =>
       h("button", { class: main ? "main" : null, onclick }, label);
     const say = (text) => h("p", { role: "status" }, text);
+    const wait = (text) => h("p", { class: "wait", role: "status" }, text);
 
     async function send(status) {
-      bar.replaceChildren(say("Sending …"));
+      bar.replaceChildren(wait("Sending …"));
       try {
         await review(route, pr, status);
       } catch (error) {
         if (error instanceof SignedOut && signIn()) return;
+        // Without an answer the review may have arrived all the same.
+        const unsure = error.status === 0 || error.status >= 500;
+        const text = `${error.message} Reload to see whether your review was saved.`;
         bar.replaceChildren(
-          say(`Not saved: ${error.message}`),
-          button("Reload", true, () => render()),
+          say(unsure ? text : `Not saved: ${error.message}`),
+          button("Reload", true, reload),
         );
         return;
       }
@@ -417,9 +513,9 @@ function start() {
     }
     async function choose({ status }) {
       if (status !== "APPROVED") return send(status);
-      bar.replaceChildren(say("Checking the build …"));
+      bar.replaceChildren(wait("Checking the build …"));
       // Asked again, because the page may have been open for a while.
-      const doubt = buildDoubt(await getBuild(pr));
+      const doubt = buildDoubt(await getBuild(pr, request));
       if (!doubt) return send(status);
       bar.replaceChildren(
         say(doubt),
@@ -438,12 +534,21 @@ function start() {
 
   async function pullRequest(route) {
     const api = prApi(route);
+    // The page is still useful without one of the lists, as long as it says so.
+    const part = (path) =>
+      getAll(path).catch((error) => {
+        if (error instanceof SignedOut) throw error;
+        return { values: [], complete: true, error };
+      });
     const [pr, changes, activities] = await Promise.all([
       get(api),
-      getAll(`${api}/changes`),
-      getAll(`${api}/activities`),
+      part(`${api}/changes`),
+      part(`${api}/activities`),
     ]);
-    const build = await getBuild(pr);
+    const heading = (name, count, { error }) => [
+      h("h2", null, error ? name : `${name} (${count})`),
+      error ? failed(error, reload) : null,
+    ];
     const threads = threadsOf(activities.values);
     const STATUS = { APPROVED: ["good", "✓ Approved"], NEEDS_WORK: ["bad", "Needs work"] };
     return [
@@ -464,12 +569,12 @@ function start() {
               span(pr.author.user.displayName),
               age(pr.updatedDate),
               span(pr.draft ? "Draft" : pr.state.toLowerCase()),
-              buildBadge(build),
+              liveBadge(pr),
             ],
           },
           pr.description ? foldable(rich(pr.description)) : null,
         ),
-        h("h2", null, `Files (${changes.values.length})`),
+        heading("Files", changes.values.length, changes),
         changes.values.map(changeOf).map((change) =>
           item({
             title: change.path,
@@ -487,7 +592,7 @@ function start() {
           const [tone, label] = STATUS[reviewer.status] ?? [null, "Not reviewed yet"];
           return item({ title: reviewer.user.displayName, meta: [span(label, tone)] });
         }),
-        h("h2", null, `Comments (${threads.length})`),
+        heading("Comments", threads.length, activities),
         threads.map((thread) =>
           h(
             "div",
@@ -571,7 +676,7 @@ function start() {
     item({ title: project.name, href: projectHash(project.key), sub: project.key });
 
   async function repos() {
-    const found = await finder({
+    const found = finder({
       label: "Find a repository",
       load: async (name) => {
         if (name) return repoList(await findRepos(name));
@@ -590,7 +695,7 @@ function start() {
   }
 
   async function project({ project: key }) {
-    const found = await finder({
+    const found = finder({
       label: "Find a repository in this project",
       load: async (name) => {
         const only = `projectkey=${encodeURIComponent(key)}&name=${encodeURIComponent(name)}`;
@@ -673,17 +778,16 @@ function start() {
   const repoPrs = async (route) =>
     prFinder(await getAll(`${repoApi(route)}/pull-requests?state=OPEN`));
 
+  const repoTop = (route) =>
+    top({ title: route.repo, sub: route.project, back: "#/repos" }, [
+      ["Branches", repoHash(route), route.tab === "branches"],
+      ["Pull requests", repoHash(route, "prs"), route.tab === "prs"],
+      ["Files", repoHash(route, "files"), route.tab === "files"],
+    ]);
+
   async function repo(route) {
     const load = { branches, prs: repoPrs, files }[route.tab];
-    return [
-      top({ title: route.repo, sub: route.project, back: "#/repos" }, [
-        ["Branches", repoHash(route), route.tab === "branches"],
-        ["Pull requests", repoHash(route, "prs"), route.tab === "prs"],
-        ["Files", repoHash(route, "files"), route.tab === "files"],
-      ]),
-      h("main", null, await load(route)),
-      tabBar("repo"),
-    ];
+    return [repoTop(route), h("main", null, await load(route)), tabBar("repo")];
   }
 
   async function findCode(query) {
@@ -691,13 +795,15 @@ function start() {
       const body = { query, entities: { code: {} }, limits: { primary: 25 } };
       return (await request("/rest/search/latest/search", "POST", body)).code;
     } catch (error) {
+      // Without its search server Bitbucket does not know this address.
+      if (error.status === 404) return null;
       if (error instanceof SignedOut) throw error;
-      return null;
+      return { values: [], isLastPage: true, error };
     }
   }
 
   async function search(route) {
-    const found = await finder({
+    const found = finder({
       label: "Search repositories and code",
       value: route.query,
       load: async (query) => {
@@ -714,7 +820,8 @@ function start() {
           repoList.values.length ? repoList.values.map(repoItem) : message("None."),
           h("h2", null, "Code"),
           code === null ? message("Code search is not available on this server.") : null,
-          code?.values.length === 0 ? message("None.") : null,
+          code?.error ? failed(code.error, reload) : null,
+          code?.values.length === 0 && !code.error ? message("None.") : null,
           code?.values.map((hit) => {
             const ref = { project: hit.repository.project.key, repo: hit.repository.slug };
             const line = hit.hitContexts.flat().find((context) => context.text.includes("<em>"));
@@ -745,27 +852,21 @@ function start() {
     return [top({ title: "Search" }), h("main", null, found), tabBar("find")];
   }
 
-  function problem(error) {
-    const signedOut = error instanceof SignedOut;
-    return [
-      top({ title: "BB PR Pocket" }),
-      h(
-        "main",
-        null,
-        h(
-          "div",
-          { class: "item" },
-          h(
-            "p",
-            null,
-            signedOut ? "Signing in did not work." : `That did not work: ${error.message}`,
-          ),
-          h("a", { class: "btn", href: `${context}/login?next=/dashboard` }, "Sign in"),
-          h("a", { class: "btn", href: "pocket://server" }, "Change server"),
-        ),
-      ),
-      tabBar(),
-    ];
+  /** Header and bar of a page before its content is there, so that you can always leave. */
+  function frame(route, content) {
+    const { view, project: key, repo: slug, id, path } = route;
+    const heads = {
+      inbox: () => inboxTop(route),
+      pr: () =>
+        top({ title: `Pull request ${id}`, sub: `${key}/${slug} #${id}`, back: "#/review" }),
+      diff: () => top({ title: path.split("/").pop(), sub: path, back: prHash(route) }),
+      repos: () => top({ title: "Repositories" }),
+      project: () => top({ title: key, back: "#/repos" }),
+      repo: () => repoTop(route),
+      search: () => top({ title: "Search" }),
+    };
+    const section = { inbox: "pr", pr: "pr", diff: "pr", search: "find" }[view] ?? "repo";
+    return [heads[view](), h("main", null, content), tabBar(section)];
   }
 
   const views = { inbox, pr: pullRequest, diff: fileDiff, repos, project, repo, search };
@@ -773,22 +874,23 @@ function start() {
 
   async function render() {
     const mine = ++latest;
-    root.replaceChildren(h("main", { "aria-busy": "true" }, message("Loading …")));
+    const route = parseRoute(location.hash);
+    root.replaceChildren(...frame(route, waiting()));
     let nodes;
     try {
-      const route = parseRoute(location.hash);
       nodes = await views[route.view](route);
-      sessionStorage.removeItem("pocket-sign-in");
     } catch (error) {
       if (mine !== latest) return;
       if (error instanceof SignedOut && signIn()) return;
-      nodes = problem(error);
+      nodes = frame(route, failed(error, reload));
     }
     // A slow answer must not paint over the page the user has moved on to.
-    if (mine !== latest) return;
-    root.replaceChildren(...nodes);
+    if (mine === latest) root.replaceChildren(...nodes);
   }
 
   takeOver();
+  const back = sessionStorage.getItem("pocket-back");
+  sessionStorage.removeItem("pocket-back");
+  if (back && !location.hash) history.replaceState(null, "", back);
   render();
 }

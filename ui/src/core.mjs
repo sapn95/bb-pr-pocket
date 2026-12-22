@@ -218,3 +218,24 @@ export function matchesPr(pr, typed) {
     .split(/\s+/)
     .every((word) => text.includes(word));
 }
+
+/** What an unusable answer means for the person reading it. Bitbucket's own words win when it has some. */
+export function explain(status, detail) {
+  if (status >= 500) return `The server has a problem (${status}). Try again in a moment.`;
+  if (status === 429) return "The server asks for a break. Try again in a moment.";
+  if (detail) return detail;
+  if (status === 403) return "You do not have access to this.";
+  if (status === 404) return "This does not exist, or you may not see it.";
+  if (status === 409) return "This has changed in the meantime.";
+  return `The server refused this (${status}).`;
+}
+
+const MAX_WAIT_MS = 5000;
+
+/** How long to wait before asking again, or null to give up. */
+export function retryDelay(attempt, status, retryAfter) {
+  if (attempt >= 2 || ![0, 429, 502, 503, 504].includes(status)) return null;
+  const asked = Number(retryAfter ?? 0) * 1000;
+  if (asked > MAX_WAIT_MS) return null;
+  return asked > 0 ? asked : 500 * 3 ** attempt;
+}

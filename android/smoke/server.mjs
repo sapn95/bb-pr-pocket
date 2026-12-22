@@ -20,6 +20,15 @@ const page = `<!doctype html><title>Original</title><h1>Original page</h1>
 createServer({ key, cert }, (request, response) => {
   const { pathname } = new URL(request.url, "https://x");
   console.log(request.method, request.url);
+  const signedIn = request.headers.cookie?.includes("session=1");
+  if (pathname === "/login") {
+    response.writeHead(302, { "Set-Cookie": "session=1; Secure; HttpOnly", Location: "/dashboard" });
+    return response.end();
+  }
+  if (pathname.startsWith("/rest/") && !signedIn) {
+    response.writeHead(401, { "Content-Type": "application/json" });
+    return response.end("{}");
+  }
   if (!pathname.startsWith("/rest/")) {
     response.writeHead(200, { "Content-Type": "text/html" });
     return response.end(pathname.endsWith(".js") ? "" : page);

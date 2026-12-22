@@ -6,18 +6,27 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Bundle
 import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
@@ -27,7 +36,13 @@ import org.json.JSONObject
 /** Opens the server's dashboard and injects the shared UI into it. Everything else is in ui/. */
 class MainActivity : Activity() {
     private lateinit var web: WebView
+    private lateinit var progress: ProgressBar
     private var script: ScriptHandler? = null
+    private var question: AlertDialog? = null
+
+    /** Our own page and script. Null until a server is known. Read on WebView's own thread. */
+    @Volatile
+    private var ownPage: OwnPage? = null
     private val settings by lazy { getSharedPreferences("pocket", Context.MODE_PRIVATE) }
 
     // The UI is a web app, so it needs JavaScript. Only https pages are ever opened.
@@ -54,8 +69,10 @@ class MainActivity : Activity() {
             setBackgroundColor(getColor(R.color.background))
             webViewClient = Client()
         }
+        progress = ProgressBar(this)
         val frame = FrameLayout(this).apply {
             addView(web)
+            addView(progress, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
             setOnApplyWindowInsetsListener { view, insets ->
                 val bars = insets.getInsets(
                     WindowInsets.Type.systemBars() or
@@ -76,9 +93,29 @@ class MainActivity : Activity() {
         val origin = Uri.parse(server).let { "${it.scheme}://${it.encodedAuthority}" }
         val source = assets.open("pocket.js").bufferedReader().use { it.readText() }
             .replace("\"__POCKET_ORIGIN__\"", JSONObject.quote(origin))
+        val page = OwnPage(server, source)
+        ownPage = page
+        // Signing in ends on Bitbucket's own dashboard. From there it goes on to our page.
         script?.remove()
-        script = WebViewCompat.addDocumentStartJavaScript(web, source, setOf(origin))
-        web.loadUrl("$server/dashboard")
+        script = WebViewCompat.addDocumentStartJavaScript(web, page.redirect, setOf(origin))
+        web.loadUrl(page.address)
+    }
+
+    /** One question at a time. A second failure replaces the first. */
+    private fun AlertDialog.Builder.ask() {
+        question?.dismiss()
+        question = show()
+    }
+
+    private fun showFailure(reason: CharSequence) {
+        if (isFinishing) return
+        progress.visibility = View.GONE
+        AlertDialog.Builder(this)
+            .setTitle(R.string.load_failed)
+            .setMessage(reason)
+            .setPositiveButton(R.string.retry) { _, _ -> settings.getString(SERVER, null)?.let(::open) }
+            .setNeutralButton(R.string.change_server) { _, _ -> askForServer() }
+            .ask()
     }
 
     private fun askForServer() {
@@ -108,7 +145,7 @@ class MainActivity : Activity() {
                 askForServer()
             }
             .apply { if (current != null) setNegativeButton(R.string.cancel, null) }
-            .show()
+            .ask()
     }
 
     private fun openOutside(address: String?) {
@@ -159,18 +196,47 @@ class MainActivity : Activity() {
             return request.url.scheme != "https"
         }
 
+        override fun shouldInterceptRequest(
+            view: WebView,
+            request: WebResourceRequest,
+        ): WebResourceResponse? {
+            val file = ownPage?.fileFor(request.url.toString()) ?: return null
+            val headers = mapOf("Content-Security-Policy" to file.policy, "Cache-Control" to "no-store")
+            return WebResourceResponse(file.type, "utf-8", 200, "OK", headers, file.text.byteInputStream())
+        }
+
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            progress.visibility = View.VISIBLE
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            progress.visibility = View.GONE
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            progress.visibility = View.GONE
+        }
+
         override fun onReceivedError(
             view: WebView,
             request: WebResourceRequest,
             error: WebResourceError,
         ) {
-            if (!request.isForMainFrame || isFinishing) return
-            AlertDialog.Builder(this@MainActivity)
-                .setTitle(R.string.load_failed)
-                .setMessage(error.description)
-                .setPositiveButton(R.string.retry) { _, _ -> view.reload() }
-                .setNeutralButton(R.string.change_server) { _, _ -> askForServer() }
-                .show()
+            if (!request.isForMainFrame) return
+            val offline = error.errorCode in listOf(ERROR_HOST_LOOKUP, ERROR_CONNECT, ERROR_TIMEOUT, ERROR_IO)
+            showFailure(if (offline) getString(R.string.no_connection) else error.description)
+        }
+
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel()
+            showFailure(getString(R.string.bad_certificate))
+        }
+
+        /** Android took the memory of the page away. Without this the whole app would end. */
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            view.destroy()
+            recreate()
+            return true
         }
     }
 

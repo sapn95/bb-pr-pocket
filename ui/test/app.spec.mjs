@@ -99,6 +99,7 @@ const it = test.extend({
       missing: new Set(),
       override: {},
       refuse: false,
+      hook: () => false,
     };
     const server = createServer((request, response) => {
       const url = new URL(request.url, "http://localhost");
@@ -108,6 +109,7 @@ const it = test.extend({
         response.end(JSON.stringify(body));
       };
       if (url.pathname.startsWith("/rest/")) {
+        if (state.hook({ request, response, path: url.pathname, json })) return;
         if (state.signedOut === 302) {
           response.writeHead(302, {
             Location: `http://localhost:${server.address().port}/authorize`,
@@ -307,3 +309,65 @@ for (const [name, status] of [
     await expect(page.getByRole("link", { name: "Change server" })).toBeVisible();
   });
 }
+
+it("a short hiccup is not shown, a longer one can be tried again", async ({ page, server }) => {
+  let failures = 1;
+  server.hook = ({ path, json }) => {
+    if (!path.endsWith("/dashboard/pull-requests") || failures-- <= 0) return false;
+    json(503, {});
+    return true;
+  };
+  await server.open();
+  await expect(page.getByText(pr.title)).toBeVisible();
+
+  failures = 3;
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(page.getByRole("alert")).toContainText("The server has a problem (503).");
+  await expect(page.getByRole("link", { name: "Repositories" })).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText(pr.title)).toBeVisible();
+});
+
+it("while waiting you can go elsewhere", async ({ page, server }) => {
+  server.hook = ({ path }) => path.endsWith("/dashboard/pull-requests");
+  await server.open();
+  await expect(page.getByRole("status")).toHaveText("Loading …");
+  await expect(page.getByRole("status")).toHaveText("Still waiting for the server …", {
+    timeout: 8000,
+  });
+  await page.getByRole("link", { name: "Repositories" }).click();
+  await expect(page.getByText("Recent repositories")).toBeVisible();
+});
+
+it("no connection says so, and the app does not repeat a review", async ({ page, server }) => {
+  server.override[base] = reviewed("UNAPPROVED");
+  server.hook = ({ request }) => {
+    if (request.method === "PUT") request.socket.destroy();
+    return request.method === "PUT";
+  };
+  // Counted in the page: Chromium itself repeats a PUT when a kept connection breaks.
+  let sent = 0;
+  page.on("request", (request) => (sent += request.method() === "PUT" ? 1 : 0));
+  await server.open("#/pr/EX/demo/7");
+  await page.getByRole("button", { name: "Needs work" }).click();
+  await expect(page.getByText("No connection to the server.")).toContainText("Reload to see");
+  await page.waitForTimeout(1000);
+  expect(sent).toBe(1);
+});
+
+it("a pull request without its comments says so", async ({ page, server }) => {
+  server.missing.add(`${base}/activities`);
+  await server.open("#/pr/EX/demo/7");
+  await expect(page.getByRole("alert")).toContainText("This does not exist");
+  await expect(page.getByRole("link", { name: /src\/new.txt move from/ })).toBeVisible();
+});
+
+it("going back does not ask the server again", async ({ page, server }) => {
+  await server.open();
+  await page.getByText(pr.title).click();
+  await expect(page.getByText("Reviewers (")).toBeVisible();
+  await page.getByRole("link", { name: "Back" }).click();
+  await expect(page.getByText(pr.title)).toBeVisible();
+  const asked = server.seen.filter((line) => line.includes("/dashboard/pull-requests"));
+  expect(asked).toHaveLength(1);
+});

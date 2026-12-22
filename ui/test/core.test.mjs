@@ -241,3 +241,23 @@ test("projects: address and order", () => {
   const repos = ["B", "A", "B"].map((key) => ({ project: { key } }));
   assert.deepEqual(core.projectsOf(repos), [{ key: "B" }, { key: "A" }]);
 });
+
+test("answers that cannot be used are explained", () => {
+  assert.match(core.explain(503, "stack trace"), /problem \(503\)/);
+  assert.match(core.explain(429), /break/);
+  assert.equal(core.explain(409, "Newer commit"), "Newer commit");
+  assert.match(core.explain(403), /access/);
+  assert.match(core.explain(404), /not exist/);
+  assert.match(core.explain(409), /changed/);
+  assert.match(core.explain(418), /418/);
+});
+
+test("asking again: soon, not for ever, and not when it cannot help", () => {
+  assert.deepEqual(
+    [0, 1, 2].map((attempt) => core.retryDelay(attempt, 503)),
+    [500, 1500, null],
+  );
+  assert.equal(core.retryDelay(0, 429, "2"), 2000);
+  assert.equal(core.retryDelay(0, 429, "60"), null);
+  assert.equal(core.retryDelay(0, 404), null);
+});
