@@ -107,7 +107,7 @@ function start() {
     viewport.name = "viewport";
     viewport.content = "width=device-width, initial-scale=1, viewport-fit=cover";
     document.head.append(viewport);
-    document.title = "Bitbucket Pocket";
+    document.title = "BB PR Pocket";
     document.body.style.margin = "0";
     document.body.append(mount);
     // open() drops all listeners, so they are added here each time.
@@ -748,7 +748,7 @@ function start() {
   function problem(error) {
     const signedOut = error instanceof SignedOut;
     return [
-      top({ title: "Bitbucket Pocket" }),
+      top({ title: "BB PR Pocket" }),
       h(
         "main",
         null,

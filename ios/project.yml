@@ -1,5 +1,5 @@
-# XcodeGen turns this into BitbucketPocket.xcodeproj, which is not committed.
-name: BitbucketPocket
+# XcodeGen turns this into BBPRPocket.xcodeproj, which is not committed.
+name: BBPRPocket
 options:
   bundleIdPrefix: io.github.sapn95
   deploymentTarget:
@@ -11,7 +11,7 @@ settings:
     MARKETING_VERSION: 0.1.0
     CURRENT_PROJECT_VERSION: 1
 targets:
-  BitbucketPocket:
+  BBPRPocket:
     type: application
     platform: iOS
     sources:
@@ -37,14 +37,14 @@ targets:
     platform: iOS
     sources: [Tests]
     dependencies:
-      - target: BitbucketPocket
+      - target: BBPRPocket
     settings:
       base:
         GENERATE_INFOPLIST_FILE: true
 schemes:
-  BitbucketPocket:
+  BBPRPocket:
     build:
       targets:
-        BitbucketPocket: all
+        BBPRPocket: all
     test:
       targets: [Tests]

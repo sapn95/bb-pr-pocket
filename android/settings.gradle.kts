@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "bitbucket-pocket"
+rootProject.name = "bb-pr-pocket"
 include(":app")
