@@ -12,6 +12,7 @@ import {
   foldersFirst,
   hitPieces,
   matchesPr,
+  mergeBlocks,
   parseRoute,
   prApi,
   prHash,
@@ -41,6 +42,8 @@ function start() {
   const MAX_PAGES = 10;
   const LOGIN_RETRY_MS = 15000;
   const TIMEOUT_MS = 20000;
+  // A merge can take long, and giving up early leaves you unsure whether it happened.
+  const CHANGE_TIMEOUT_MS = 60000;
   const SLOW_MS = 5000;
   const FRESH_MS = 60000;
   const RECONNECT_MS = 5000;
@@ -92,7 +95,7 @@ function start() {
     .more[hidden] { display: none; }
     .wait { display: flex; align-items: center; gap: 10px; } .wait::before { content: ""; flex: none; width: 18px; height: 18px; border: 2px solid var(--line); border-top-color: var(--link); border-radius: 50%; animation: turn 0.8s linear infinite; }
     @keyframes turn { to { transform: rotate(1turn); } } @media (prefers-reduced-motion: reduce) { .wait::before { animation-duration: 4s; } }
-    button.btn { background: none; font: inherit; cursor: pointer; } .fail p { margin: 0 0 8px; } .msg { margin: 0; padding: 16px; color: var(--dim); }
+    button.btn { background: none; font: inherit; cursor: pointer; } .fail p, .merge p { margin: 0 0 8px; } .merge .msg { padding: 0; } .msg { margin: 0; padding: 16px; color: var(--dim); }
     .ref { color: var(--ref); } .good { color: var(--good); font-weight: 600; } .bad { color: var(--bad); font-weight: 600; }
     .hit { margin-top: 6px; padding: 6px 8px; overflow: hidden; background: var(--bg); border-radius: 4px; font-size: 13px; text-overflow: ellipsis; white-space: pre; }
     mark { background: var(--mark); color: inherit; }
@@ -161,8 +164,8 @@ function start() {
   /** The name of the signed-in user. Bitbucket puts it on every answer. */
   let me = null;
 
-  /** The only way to the server. Only questions are asked twice, never a review. */
-  async function request(path, method = "GET", body) {
+  /** The only way to the server. What changes something is sent once and never repeated. */
+  async function request(path, method = "GET", body, once = method !== "GET") {
     for (let attempt = 0; ; attempt++) {
       let retryAfter;
       try {
@@ -176,7 +179,7 @@ function start() {
           },
           // A sign-in proxy answers with a redirect to another origin.
           redirect: "manual",
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          signal: AbortSignal.timeout(once ? CHANGE_TIMEOUT_MS : TIMEOUT_MS),
         });
         if (response.type === "opaqueredirect" || response.status === 401) throw new SignedOut();
         me = response.headers.get("X-AUSERNAME") ?? me;
@@ -190,8 +193,7 @@ function start() {
         if (error instanceof SignedOut) throw error;
         const failure = error instanceof Failed ? error : noAnswer(error);
         const late = error.name === "TimeoutError";
-        const wait =
-          late || method === "PUT" ? null : retryDelay(attempt, failure.status, retryAfter);
+        const wait = late || once ? null : retryDelay(attempt, failure.status, retryAfter);
         if (wait === null) throw failure;
         await pause(wait);
       }
@@ -219,7 +221,7 @@ function start() {
     render();
   }
 
-  /** The only call that changes anything: your own verdict on a pull request. */
+  /** Your own verdict on a pull request. */
   async function review(route, pr, status) {
     const everyone = [...pr.reviewers, ...(pr.participants ?? [])];
     let user = everyone.map((person) => person.user).find((candidate) => candidate.name === me);
@@ -235,6 +237,21 @@ function start() {
       await request(path, "PUT", { status, lastReviewedCommit });
     } finally {
       // Also after a failure: the server may have saved it before the connection broke.
+      recent.clear();
+    }
+  }
+
+  /** Merges exactly the version that was checked. The server refuses if it has changed since. */
+  async function merge(route, { version }) {
+    const api = prApi(route);
+    try {
+      await request(`${api}/merge?version=${version}`, "POST", { version });
+    } catch (error) {
+      if (!(error instanceof SignedOut)) throw error;
+      // Bitbucket also says 401 to someone who is signed in but may not merge.
+      await request(api);
+      throw new Failed("You are not allowed to merge here.", 401);
+    } finally {
       recent.clear();
     }
   }
@@ -540,6 +557,73 @@ function start() {
     return bar;
   }
 
+  /** Whether this can be merged, why not, and the button. It loads by itself, as it may take long. */
+  function mergeBox(route, pr) {
+    if (pr.state !== "OPEN") return null;
+    const api = prApi(route);
+    const box = h("div", { class: "item merge", role: "group", "aria-label": "Merge" });
+    const show = (...nodes) => box.replaceChildren(...nodes.flat());
+    const say = (text, tone) => h("p", { class: tone, role: "status" }, text);
+    const button = (label, onclick) => h("button", { class: "btn", onclick }, label);
+    const again = () => button("Reload", reload);
+
+    function refused(error) {
+      if (error instanceof SignedOut && signIn()) return;
+      show(say(error instanceof SignedOut ? "Signing in did not work." : error.message), again());
+    }
+    function offer(check) {
+      const blocks = mergeBlocks(check);
+      if (blocks.length)
+        show(
+          say("Cannot be merged yet", "bad"),
+          blocks.map((why) => say(why)),
+        );
+      else show(say("Ready to merge", "good"), button("Merge", confirm));
+    }
+    async function confirm() {
+      show(waiting("Checking …"));
+      try {
+        // Asked again, because the page may have been open for a while.
+        const [now, check, state] = await Promise.all([
+          request(api),
+          request(`${api}/merge`),
+          getBuild(pr, request),
+        ]);
+        if (now.state !== "OPEN" || now.fromRef.latestCommit !== pr.fromRef.latestCommit) {
+          return show(say("This has changed in the meantime."), again());
+        }
+        if (mergeBlocks(check).length) return offer(check);
+        const doubt = buildDoubt(state);
+        show(
+          doubt ? say(doubt, "bad") : [],
+          say(`Merge ${now.fromRef.displayId} into ${now.toRef.displayId}?`),
+          button("Cancel", () => offer(check)),
+          button(doubt ? "Merge anyway" : "Merge now", () => send(now)),
+        );
+      } catch (error) {
+        refused(error);
+      }
+    }
+    async function send(now) {
+      show(waiting("Merging …"));
+      try {
+        await merge(route, now);
+      } catch (error) {
+        if (error instanceof SignedOut) return refused(error);
+        // Without an answer the merge may have happened all the same.
+        const unsure = error.status === 0 || error.status === 200 || error.status >= 500;
+        const text = unsure
+          ? `${error.message} Reload to see whether it was merged.`
+          : `Not merged: ${error.message}`;
+        return show(say(text), again());
+      }
+      if (box.isConnected) render();
+    }
+    show(waiting("Checking …"));
+    get(`${api}/merge`).then(offer, refused);
+    return [h("h2", null, "Merge"), box];
+  }
+
   async function pullRequest(route) {
     const api = prApi(route);
     // The page is still useful without one of the lists, as long as it says so.
@@ -582,6 +666,7 @@ function start() {
           },
           pr.description ? foldable(rich(pr.description)) : null,
         ),
+        mergeBox(route, pr),
         heading("Files", changes.values.length, changes),
         changes.values.map(changeOf).map((change) =>
           item({
@@ -801,7 +886,7 @@ function start() {
   async function findCode(query) {
     try {
       const body = { query, entities: { code: {} }, limits: { primary: 25 } };
-      return (await request("/rest/search/latest/search", "POST", body)).code;
+      return (await request("/rest/search/latest/search", "POST", body, false)).code;
     } catch (error) {
       // Without its search server Bitbucket does not know this address.
       if (error.status === 404) return null;

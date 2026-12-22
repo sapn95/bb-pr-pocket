@@ -215,6 +215,19 @@ test("review buttons follow what you have already said", () => {
   assert.deepEqual(labels({ state: "MERGED", reviewers: [person("bob", "APPROVED")] }), []);
 });
 
+test("what keeps a pull request from being merged", () => {
+  assert.deepEqual(core.mergeBlocks({ canMerge: true, vetoes: [] }), []);
+  assert.deepEqual(core.mergeBlocks({ canMerge: false }), ["The server does not allow it yet."]);
+  assert.deepEqual(
+    core.mergeBlocks({
+      canMerge: false,
+      conflicted: true,
+      vetoes: [{ summaryMessage: "Needs 1 approval" }, { detailedMessage: "Open tasks" }, {}],
+    }),
+    ["There are conflicts with the target branch.", "Needs 1 approval", "Open tasks"],
+  );
+});
+
 test("only a build that is not green raises a doubt", () => {
   assert.equal(core.buildDoubt("passed"), null);
   assert.equal(core.buildDoubt("none"), null);

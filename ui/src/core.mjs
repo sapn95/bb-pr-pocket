@@ -192,7 +192,16 @@ export function reviewActions(pr, me) {
   return asked ? [{ label: "Needs work", status: "NEEDS_WORK" }, approve] : [approve];
 }
 
-/** What to say before approving, or null when the build is fine or there is none. */
+/** Why the server would not merge this now. Empty when it would. */
+export function mergeBlocks({ canMerge, conflicted, vetoes }) {
+  if (canMerge) return [];
+  const reasons = (vetoes ?? []).map((veto) => veto.summaryMessage || veto.detailedMessage);
+  if (conflicted) reasons.unshift("There are conflicts with the target branch.");
+  const known = reasons.filter(Boolean);
+  return known.length ? known : ["The server does not allow it yet."];
+}
+
+/** What to say before approving or merging, or null when the build is fine or there is none. */
 export const buildDoubt = (state) =>
   ({
     failed: "The build failed.",
