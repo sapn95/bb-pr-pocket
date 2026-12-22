@@ -1,6 +1,7 @@
 import {
   ago,
   branchOf,
+  buildDoubt,
   buildState,
   changeOf,
   contextOf,
@@ -15,8 +16,10 @@ import {
   refOf,
   repoApi,
   repoHash,
+  reviewActions,
   threadsOf,
 } from "./core.mjs";
+import { markdown } from "./markdown.mjs";
 
 // The app that injects this script replaces the placeholder with the origin the
 // user typed in. On any other origin, such as a sign-in page, nothing happens.
@@ -51,13 +54,26 @@ function start() {
     .tabs { position: fixed; right: 0; bottom: 0; left: 0; z-index: 2; display: flex; padding-bottom: env(safe-area-inset-bottom); background: var(--card); border-top: 1px solid var(--line); }
     .tabs a, .tabs > span { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 56px; color: var(--dim); font-size: 12px; text-decoration: none; }
     .tabs a[aria-current] { color: var(--link); font-weight: 600; } .tabs.step a, .tabs.step > span { font-size: 15px; } .tabs.step a { color: var(--link); }
+    .acts { flex-wrap: wrap; gap: 8px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); } .acts p { flex: 1 0 100%; margin: 0; }
+    .acts button { flex: 1; min-height: 48px; border: 1px solid var(--edge); border-radius: 6px; background: none; color: var(--fg); font: inherit; cursor: pointer; }
+    .acts .main { border-color: var(--link); background: var(--link); color: var(--card); font-weight: 600; }
     main { max-width: 900px; margin: 0 auto; padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
     .field { padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); } label { display: block; margin-bottom: 4px; color: var(--dim); font-size: 13px; }
     input { width: 100%; height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 6px; background: var(--card); color: var(--fg); font: inherit; }
     .item { display: block; padding: 11px 16px; background: var(--card); border-bottom: 1px solid var(--line); color: var(--fg); text-decoration: none; overflow-wrap: anywhere; }
     .title { font-weight: 600; } .mono { font-family: ui-monospace, Menlo, monospace; } .title.mono { font-size: 15px; font-weight: 500; }
     .dim { color: var(--dim); font-size: 13px; } .meta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; }
-    .text { margin-top: 8px; font-size: 15px; white-space: pre-wrap; } .msg { margin: 0; padding: 16px; color: var(--dim); }
+    .text { margin-top: 8px; font-size: 15px; }
+    .text > :first-child { margin-top: 0; } .text > :last-child { margin-bottom: 0; }
+    .text p, .text ul, .text ol, .text pre, .text blockquote, .table { margin: 8px 0; } .text h3 { margin: 14px 0 4px; font-size: 15px; }
+    .text ul, .text ol { padding-left: 22px; } .text .task { list-style: none; margin-left: -20px; } .text hr { border: 0; border-top: 1px solid var(--line); }
+    .text code { padding: 1px 4px; border-radius: 4px; background: var(--bg); font: 0.88em ui-monospace, Menlo, monospace; }
+    .text pre { overflow-x: auto; padding: 8px; border-radius: 6px; background: var(--bg); } .text pre code { padding: 0; }
+    .text blockquote { margin-left: 0; padding-left: 12px; border-left: 2px solid var(--edge); color: var(--dim); }
+    .table { overflow-x: auto; } table { border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .fold { max-height: 240px; overflow: hidden; } .more { min-height: 44px; padding: 0 12px 0 0; border: 0; background: none; color: var(--link); font: inherit; cursor: pointer; }
+    .more[hidden] { display: none; } .msg { margin: 0; padding: 16px; color: var(--dim); }
     .good { color: var(--good); font-weight: 600; } .bad { color: var(--bad); font-weight: 600; }
     .hit { margin-top: 6px; padding: 6px 8px; overflow: hidden; background: var(--bg); border-radius: 4px; font-size: 13px; text-overflow: ellipsis; white-space: pre; }
     mark { background: var(--mark); color: inherit; }
@@ -102,22 +118,42 @@ function start() {
 
   class SignedOut extends Error {}
 
-  /** The only way to the server. It reads: the one body it can send is a search query. */
-  async function get(path, query) {
+  /** The name of the signed-in user. Bitbucket puts it on every answer. */
+  let me = null;
+
+  /** The only way to the server. */
+  async function request(path, method = "GET", body) {
     const response = await fetch(context + path, {
-      method: query ? "POST" : "GET",
-      body: query && JSON.stringify(query),
+      method,
+      body: body && JSON.stringify(body),
       credentials: "same-origin",
-      headers: { Accept: "application/json", ...(query && { "Content-Type": "application/json" }) },
+      headers: { Accept: "application/json", ...(body && { "Content-Type": "application/json" }) },
       // A sign-in proxy answers with a redirect to another origin.
       redirect: "manual",
     });
     if (response.type === "opaqueredirect" || response.status === 401) throw new SignedOut();
+    me = response.headers.get("X-AUSERNAME") ?? me;
     if (!response.ok) {
       const detail = await response.json().catch(() => null);
       throw new Error(detail?.errors?.[0]?.message ?? `The server answered ${response.status}.`);
     }
     return response.json();
+  }
+  const get = (path) => request(path);
+
+  /** The only call that changes anything: your own verdict on a pull request. */
+  async function review(route, pr, status) {
+    const everyone = [...pr.reviewers, ...(pr.participants ?? [])];
+    let user = everyone.map((person) => person.user).find((candidate) => candidate.name === me);
+    if (!user) {
+      const found = await get(`/rest/api/latest/users?filter=${encodeURIComponent(me)}&limit=100`);
+      user = found.values.find((candidate) => candidate.name === me);
+    }
+    if (!user) throw new Error("Your user was not found.");
+    // With the commit on screen, the server refuses if a newer one has arrived.
+    const lastReviewedCommit = pr.fromRef.latestCommit;
+    const path = `${prApi(route)}/participants/${encodeURIComponent(user.slug)}`;
+    await request(path, "PUT", { status, lastReviewedCommit });
   }
 
   async function getAll(path) {
@@ -162,6 +198,26 @@ function start() {
     path.setAttribute("d", ICONS[name]);
     svg.append(path);
     return svg;
+  }
+
+  const build = (node) =>
+    typeof node === "string" ? node : h(node[0], node[1], ...node[2].map(build));
+  const rich = (text) =>
+    h("div", { class: "text" }, markdown(text, location.origin + context).map(build));
+
+  /** Cuts a long text, so that what follows stays within reach. */
+  function foldable(node) {
+    const button = h("button", { class: "more", "aria-expanded": "false", hidden: "" }, "Show all");
+    node.classList.add("fold");
+    button.addEventListener("click", () => {
+      const open = !node.classList.toggle("fold");
+      button.setAttribute("aria-expanded", String(open));
+      button.textContent = open ? "Show less" : "Show all";
+    });
+    requestAnimationFrame(() => {
+      if (node.scrollHeight > node.clientHeight + 1) button.hidden = false;
+    });
+    return [node, button];
   }
 
   const span = (text, tone) => h("span", { class: tone }, text);
@@ -313,8 +369,51 @@ function start() {
           ? ` · Task ${comment.state === "RESOLVED" ? "done" : "open"}`
           : "",
       ),
-      h("div", { class: "text" }, comment.text),
+      rich(comment.text),
     );
+
+  function reviewBar(route, pr) {
+    const actions = reviewActions(pr, me);
+    if (!actions.length) return tabBar("pr");
+    const bar = h("div", { class: "tabs acts", role: "group", "aria-label": "Your review" });
+    const button = (label, main, onclick) =>
+      h("button", { class: main ? "main" : null, onclick }, label);
+    const say = (text) => h("p", { role: "status" }, text);
+
+    async function send(status) {
+      bar.replaceChildren(say("Sending …"));
+      try {
+        await review(route, pr, status);
+      } catch (error) {
+        if (error instanceof SignedOut && signIn()) return;
+        bar.replaceChildren(
+          say(`Not saved: ${error.message}`),
+          button("Reload", true, () => render()),
+        );
+        return;
+      }
+      if (bar.isConnected) render();
+    }
+    async function choose({ status }) {
+      if (status !== "APPROVED") return send(status);
+      bar.replaceChildren(say("Checking the build …"));
+      // Asked again, because the page may have been open for a while.
+      const doubt = buildDoubt(await getBuild(pr));
+      if (!doubt) return send(status);
+      bar.replaceChildren(
+        say(doubt),
+        button("Cancel", false, reset),
+        button("Approve anyway", true, () => send(status)),
+      );
+    }
+    function reset() {
+      bar.replaceChildren(
+        ...actions.map((action) => button(action.label, action.main, () => choose(action))),
+      );
+    }
+    reset();
+    return bar;
+  }
 
   async function pullRequest(route) {
     const api = prApi(route);
@@ -346,7 +445,7 @@ function start() {
               buildBadge(build),
             ],
           },
-          pr.description ? h("div", { class: "text" }, pr.description) : null,
+          pr.description ? foldable(rich(pr.description)) : null,
         ),
         h("h2", null, `Files (${changes.values.length})`),
         changes.values.map(changeOf).map((change) =>
@@ -383,7 +482,7 @@ function start() {
         ),
         incomplete(activities),
       ),
-      tabBar("pr"),
+      reviewBar(route, pr),
     ];
   }
 
@@ -553,7 +652,7 @@ function start() {
   async function findCode(query) {
     try {
       const body = { query, entities: { code: {} }, limits: { primary: 25 } };
-      return (await get("/rest/search/latest/search", body)).code;
+      return (await request("/rest/search/latest/search", "POST", body)).code;
     } catch (error) {
       if (error instanceof SignedOut) throw error;
       return null;

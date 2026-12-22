@@ -10,12 +10,14 @@
     "build": "node build.mjs",
     "format": "prettier --write .",
     "lint": "prettier --check .",
-    "unit": "node --test --experimental-test-coverage --test-coverage-include=src/core.mjs --test-coverage-lines=95 --test-coverage-functions=95 --test-coverage-branches=85 test/core.test.mjs",
+    "unit": "node --test --experimental-test-coverage --test-coverage-include=src/core.mjs --test-coverage-include=src/markdown.mjs --test-coverage-lines=95 --test-coverage-functions=95 --test-coverage-branches=85 test/*.test.mjs",
     "e2e": "playwright test",
     "gate": "npm run lint && npm run unit && npm run build && npm run e2e"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
+    "esbuild": "0.28.2",
+    "marked": "18.4.4",
     "prettier": "^3.0.0"
   }
 }
