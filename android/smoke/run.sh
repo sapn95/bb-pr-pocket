@@ -14,7 +14,11 @@ echo '<map><string name="server">https://10.0.2.2:8443</string></map>' |
 adb shell am start -W -n "$app/.MainActivity"
 shot 2 1-start
 # The network of a fresh emulator comes late. The app has to notice by itself.
-for _ in $(seq 30); do grep -q 'dashboard/pull-requests' out/server.log && break; sleep 2; done
+wait_for() { for _ in $(seq 60); do grep -q "$1" out/server.log && return; sleep 1; done; }
+wait_for 'dashboard/pull-requests'
+# Another text size makes Android rebuild the app. The page from before has to end with it.
+adb shell settings put system font_scale 1.1
+wait_for '/commits/stats/'
 shot 6 2-settled
 read -r width height < <(adb shell wm size | sed -E 's/.*: ([0-9]+)x([0-9]+).*/\1 \2/')
 swipe() { adb shell input swipe $((width / 2)) $((height * 7 / 10)) $((width / 2)) $((height * 3 / 10)) 200; }
@@ -23,9 +27,15 @@ swipe; swipe; shot 3 4-scrolled
 adb shell input tap $((width / 2)) $((height * 94 / 100)); shot 4 5-repositories
 swipe; shot 3 6-repositories-scrolled
 asked=$(grep -c 'dashboard/pull-requests' out/server.log)
-echo "The list was asked for $asked times"
-# Once without a session and once after signing in. More means the app restarts itself.
-[ "$asked" -le 3 ]
+rebuilt=$(adb logcat -b events -d | grep -c 'wm_relaunch.*pocket' || true)
+logins=$(grep -c 'GET /login' out/server.log || true)
+echo "The list was asked for $asked times, Android rebuilt the app $rebuilt times, $logins sign-ins"
+[ "$rebuilt" -ge 1 ]
+# Two pages at the same time would both sign in.
+[ "$logins" -eq 1 ]
+# Once without a session, once after signing in, and once per rebuild. More means the app
+# restarts itself.
+[ "$asked" -le $((2 + rebuilt)) ]
 # Build states are only asked for once the list has arrived, so signing in worked.
 grep -q '/commits/stats/' out/server.log
 adb shell dumpsys package com.google.android.webview | sed -n '/versionName/p'

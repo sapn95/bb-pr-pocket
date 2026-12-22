@@ -26,8 +26,11 @@ createServer({ key, cert }, (request, response) => {
     return response.end();
   }
   if (pathname.startsWith("/rest/") && !signedIn) {
-    response.writeHead(401, { "Content-Type": "application/json" });
-    return response.end("{}");
+    // Late, so that run.sh can make Android rebuild the app while the first page still waits.
+    return setTimeout(() => {
+      response.writeHead(401, { "Content-Type": "application/json" });
+      response.end("{}");
+    }, 8000);
   }
   if (!pathname.startsWith("/rest/")) {
     response.writeHead(200, { "Content-Type": "text/html" });
