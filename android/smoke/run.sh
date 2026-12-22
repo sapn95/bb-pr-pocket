@@ -14,7 +14,11 @@ echo '<map><string name="server">https://10.0.2.2:8443</string></map>' |
 adb shell am start -W -n "$app/.MainActivity"
 shot 2 1-start
 # The network of a fresh emulator comes late. The app has to notice by itself.
-wait_for() { for _ in $(seq 60); do grep -q "$1" out/server.log && return; sleep 1; done; }
+wait_for() {
+  for _ in $(seq 60); do grep -q "$1" out/server.log && return; sleep 1; done
+  echo "The app never asked for $1"
+  return 1
+}
 wait_for 'dashboard/pull-requests'
 # Another text size makes Android rebuild the app. The page from before has to end with it.
 adb shell settings put system font_scale 1.1
