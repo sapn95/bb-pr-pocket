@@ -2,6 +2,11 @@ import Foundation
 
 /// The address of a Bitbucket server: `https://host[:port][/context]`.
 struct Server: Equatable {
+    /// Where Bitbucket's own pages start. Whatever comes before is its context path.
+    private static let pages: Set = [
+        "projects", "users", "repos", "dashboard", "login", "plugins", "admin", "account", "profile", "scm", "rest",
+    ]
+
     let base: String
     let origin: String
 
@@ -16,12 +21,31 @@ struct Server: Equatable {
               parts.user == nil, (1...65535).contains(parts.port ?? 443)
         else { return nil }
         let port = parts.port.flatMap { $0 == 443 ? nil : ":\($0)" } ?? ""
-        var context = parts.percentEncodedPath
-        while context.hasSuffix("/") { context.removeLast() }
-        if context.hasSuffix("/dashboard") { context.removeLast("/dashboard".count) }
-        while context.hasSuffix("/") { context.removeLast() }
+        let context = parts.percentEncodedPath.split(separator: "/")
+            .prefix { !Self.pages.contains($0.lowercased()) }
+            .map { "/" + $0 }
+            .joined()
         origin = "https://\(host)\(port)"
         base = origin + context
         guard URL(string: base + "/dashboard") != nil else { return nil }
+    }
+
+    /// Whether a page with this security origin is one of this server. WebKit says 0 for the default port.
+    func owns(scheme: String, host: String, port: Int) -> Bool {
+        guard let own = URLComponents(string: origin), let ownHost = own.encodedHost else { return false }
+        let brackets = CharacterSet(charactersIn: "[]")
+        return scheme.lowercased() == "https"
+            && host.lowercased().trimmingCharacters(in: brackets) == ownHost.trimmingCharacters(in: brackets)
+            && (port == 0 ? 443 : port) == own.port ?? 443
+    }
+
+    /// The one page that the app takes over.
+    func isOwnPage(_ url: URL?) -> Bool {
+        guard let url,
+              let page = URLComponents(url: url, resolvingAgainstBaseURL: true),
+              let own = URLComponents(url: dashboard, resolvingAgainstBaseURL: true),
+              owns(scheme: page.scheme ?? "", host: page.encodedHost ?? "", port: page.port ?? 0)
+        else { return false }
+        return [own.percentEncodedPath, own.percentEncodedPath + "/"].contains(page.percentEncodedPath)
     }
 }

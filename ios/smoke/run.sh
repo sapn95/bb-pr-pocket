@@ -29,7 +29,7 @@ xcrun simctl ui "$phone" appearance dark
 # Settings live in two places: what the app saved itself, and what a run of this script wrote.
 xcrun simctl uninstall "$phone" "$app"
 xcrun simctl spawn "$phone" defaults delete "$app" 2>/dev/null || true
-xcrun simctl install "$phone" "$(find ../DerivedData/Build/Products -name '*.app' -type d | head -1)"
+xcrun simctl install "$phone" ../DerivedData/Build/Products/Debug-iphonesimulator/BBPRPocket.app
 xcrun simctl spawn "$phone" defaults write "$app" server https://127.0.0.1:8443
 curl --silent --show-error --output /dev/null --retry 20 --retry-delay 1 --retry-connrefused \
   --cacert out/cert.pem https://127.0.0.1:8443/
