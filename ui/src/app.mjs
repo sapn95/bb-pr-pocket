@@ -117,6 +117,7 @@ function start() {
     .add { background: var(--add); } .del { background: var(--del); } .hunk { padding: 6px 12px; color: var(--dim); }
     .note { position: sticky; left: 12px; width: min(calc(100vw - 24px), 640px); margin: 6px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 14px/1.45 system-ui, sans-serif; white-space: normal; overflow-wrap: anywhere; }
     .note .text, .item .text { font-size: 14px; margin-top: 2px; } .reply { margin: 8px 0 0 12px; }
+    h1:focus { outline: none; }
     .text.raw { white-space: pre-wrap; } .notices { flex: none; max-height: 40%; overflow-y: auto; }
   `;
 
