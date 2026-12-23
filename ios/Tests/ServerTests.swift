@@ -20,4 +20,34 @@ final class ServerTests: XCTestCase {
             XCTAssertNil(Server(typed), typed)
         }
     }
+
+    func testCutsAPastedPageDownToTheContext() {
+        let cases = [
+            "git.example.com/projects/K/repos/r/browse": "https://git.example.com",
+            "https://git.example.com/login?next=/dashboard": "https://git.example.com",
+            "https://example.com/bitbucket/users/ann": "https://example.com/bitbucket",
+            "https://example.com/git/bitbucket/plugins/servlet/x": "https://example.com/git/bitbucket",
+            "https://example.com/git/bitbucket/": "https://example.com/git/bitbucket",
+        ]
+        for (typed, base) in cases { XCTAssertEqual(Server(typed)?.base, base, typed) }
+        for page in ["repos", "dashboard", "admin", "account", "profile", "scm", "rest"] {
+            XCTAssertEqual(Server("example.com/bitbucket/\(page)/x")?.base, "https://example.com/bitbucket", page)
+        }
+    }
+
+    func testKnowsItsOwnOriginAndPage() throws {
+        let server = try XCTUnwrap(Server("https://example.com/bitbucket"))
+        XCTAssertTrue(server.owns(scheme: "https", host: "example.com", port: 0))
+        XCTAssertTrue(server.owns(scheme: "https", host: "Example.com", port: 443))
+        XCTAssertFalse(server.owns(scheme: "http", host: "example.com", port: 0))
+        XCTAssertFalse(server.owns(scheme: "https", host: "login.example.com", port: 0))
+        XCTAssertFalse(server.owns(scheme: "https", host: "example.com", port: 8443))
+        XCTAssertFalse(server.owns(scheme: "", host: "", port: 0))
+        XCTAssertTrue(try XCTUnwrap(Server("https://[::1]:8443")).owns(scheme: "https", host: "::1", port: 8443))
+
+        XCTAssertTrue(server.isOwnPage(URL(string: "https://example.com/bitbucket/dashboard#/repos")))
+        XCTAssertFalse(server.isOwnPage(URL(string: "https://example.com/bitbucket/login?next=/dashboard")))
+        XCTAssertFalse(server.isOwnPage(URL(string: "https://sso.example.org/bitbucket/dashboard")))
+        XCTAssertFalse(server.isOwnPage(nil))
+    }
 }
