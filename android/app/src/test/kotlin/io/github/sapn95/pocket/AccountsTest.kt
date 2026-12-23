@@ -24,6 +24,13 @@ class AccountsTest {
     }
 
     @Test
+    fun knowsWhoseSessionTheSharedStoreHolds() {
+        assertEquals(Accounts.FIRST, both.sharedOwner(separate = true))
+        assertEquals("b", both.sharedOwner(separate = false))
+        assertNull(Accounts(emptyList(), null).sharedOwner(separate = false))
+    }
+
+    @Test
     fun ignoresBrokenLines() {
         assertNull(Accounts.decode("nonsense\nx\thttp://plain.example.com\t", null, null).current)
     }

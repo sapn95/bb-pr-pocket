@@ -20,6 +20,8 @@
     <string name="cancel">Cancel</string>
     <string name="privacy">Privacy policy</string>
     <string name="privacy_url" translatable="false">https://github.com/sapn95/bb-pr-pocket/blob/main/PRIVACY.md</string>
+    <string name="blocked_title">The app cannot open this</string>
+    <string name="blocked_address">%1$s was blocked. The app only opens https addresses.</string>
     <string name="retry">Try again</string>
     <string name="load_failed">The page did not load</string>
     <string name="webview_old">Update Android System WebView, then open the app again.</string>

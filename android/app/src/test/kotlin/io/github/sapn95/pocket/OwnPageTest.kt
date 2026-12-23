@@ -1,6 +1,7 @@
 package io.github.sapn95.pocket
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,6 +13,14 @@ class OwnPageTest {
     fun answersForItsTwoAddresses() {
         assertEquals("text/html", page.fileFor(page.address + "#/repos")?.type)
         assertEquals("the script", page.fileFor("https://git.example.com/bitbucket/dashboard?pocket.js")?.text)
+    }
+
+    @Test
+    fun knowsWhenItIsShown() {
+        assertTrue(page.isShownAt(page.address))
+        assertTrue(page.isShownAt(page.address + "#/repos"))
+        assertFalse(page.isShownAt("https://git.example.com/bitbucket/dashboard"))
+        assertFalse(page.isShownAt(null))
     }
 
     @Test

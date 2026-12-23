@@ -47,7 +47,7 @@ grep -q '/commits/stats/' out/server.log
 # Two accounts on the same server. The first one is the account from above.
 logins() { grep -c 'GET /login' out/server.log || true; }
 stops() { adb logcat -b events -d | grep -c 'wm_on_stop_called.*pocket' || true; }
-open_account() {
+stop_app() {
   # Leaving the app writes the cookies down. A hard stop alone would lose the latest ones.
   before=$(stops)
   adb shell input keyevent KEYCODE_HOME
@@ -55,13 +55,19 @@ open_account() {
   [ "$(stops)" -gt "$before" ]
   sleep 1
   adb shell am force-stop "$app"
+}
+start_app() {
+  : > out/server.log
+  adb shell am start -W -n "$app/.MainActivity"
+  wait_for '/commits/stats/'
+}
+open_account() {
+  stop_app
   adb shell "run-as $app sh -c 'cat > shared_prefs/pocket.xml'" <<XML
 <map><string name="current">$1</string><string name="accounts">default&#9;https://10.0.2.2:8443&#9;First
 second&#9;https://10.0.2.2:8443&#9;Second</string></map>
 XML
-  : > out/server.log
-  adb shell am start -W -n "$app/.MainActivity"
-  wait_for '/commits/stats/'
+  start_app
 }
 # Taps what carries this text or description.
 tap() {
@@ -105,8 +111,22 @@ tap Accounts; tap 'Edit Second'; shot 2 9-edit
 tap Delete; shot 2 10-delete
 : > out/server.log
 tap Delete
-wait_for 'dashboard/pull-requests'
+# The first account takes over, still signed in.
+wait_for '/commits/stats/'
+[ "$(logins)" -eq 0 ]
 adb shell "run-as $app cat shared_prefs/pocket.xml" > out/after-delete.txt
 grep -q First out/after-delete.txt
 [ "$(grep -c Second out/after-delete.txt || true)" -eq 0 ]
+# Nothing of the deleted session is left: the same account, put back, has to sign in.
+stop_app
+start_app
+open_account second
+[ "$(logins)" -eq 1 ]
+# Signing out ends the session and asks for a new one.
+sleep 3
+tap Accounts; tap 'Edit Second'
+: > out/server.log
+tap 'Sign out'
+wait_for '/commits/stats/'
+[ "$(logins)" -eq 1 ]
 adb shell dumpsys package com.google.android.webview | sed -n '/versionName/p'
