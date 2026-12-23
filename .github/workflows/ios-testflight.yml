@@ -46,19 +46,6 @@ jobs:
           npm run unit
           npm run build
 
-      - name: api key
-        env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
-        run: |
-          for name in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64; do
-            [ -n "${!name}" ] || { echo "::error::The secret $name is missing."; exit 1; }
-          done
-          umask 077
-          base64 --decode <<<"$ASC_KEY_P8_BASE64" > "$RUNNER_TEMP/key.p8"
-
       - name: project
         working-directory: ios
         run: |
@@ -74,6 +61,20 @@ jobs:
             -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/app.xcarchive" \
             CODE_SIGNING_ALLOWED=NO \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+
+      # Only now, so that no build step could read the key.
+      - name: api key
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+        run: |
+          for name in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64; do
+            [ -n "${!name}" ] || { echo "::error::The secret $name is missing."; exit 1; }
+          done
+          umask 077
+          base64 --decode <<<"$ASC_KEY_P8_BASE64" > "$RUNNER_TEMP/key.p8"
 
       - name: upload
         env:

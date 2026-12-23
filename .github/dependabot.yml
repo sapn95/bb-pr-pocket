@@ -1,9 +1,13 @@
+# Updates merge themselves when CI is green. A week of waiting gives others the time to
+# notice a release that went bad. Security updates do not wait.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
@@ -11,6 +15,8 @@ updates:
     directory: /ui
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       npm:
         patterns: ["*"]
@@ -18,6 +24,8 @@ updates:
     directory: /android
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       gradle:
         patterns: ["*"]
@@ -25,3 +33,5 @@ updates:
     directory: /ui/demo
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
