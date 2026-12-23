@@ -1,5 +1,6 @@
 // Runs the demo on a port: `npm run demo`, or with PUBLIC_HTTPS=1 behind a proxy that speaks https.
 import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
 import { handle } from "./demo.mjs";
 
 const MAX_BODY = 4096;
@@ -42,7 +43,7 @@ export function demoServer(options) {
   return server;
 }
 
-if (import.meta.main) {
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 8080);
   const secure = process.env.PUBLIC_HTTPS === "1";
   const server = demoServer({ secure }).listen(port, () => console.log(`http://localhost:${port}`));

@@ -53,6 +53,10 @@ The server keeps nothing. What someone approves or merges is in that person's
 own cookie and gone after a day. The tests in `ui/test/demo.spec.mjs` run the
 interface against it.
 
+A tag such as `demo-v1.0.0` builds `ui/demo/Dockerfile` and pushes it as
+`ghcr.io/sapn95/bb-pr-pocket-demo:1.0.0`. The image speaks http on port 8080 and
+expects a proxy with https in front.
+
 ## Android
 
 You need a JDK 21 and the Android SDK.
