@@ -16,6 +16,9 @@ class OwnPage(server: String, private val script: String) {
             location.search !== "?pocket") location.replace("$address");
     """.trimIndent()
 
+    /** Whether this is our page, at whatever place inside it. */
+    fun isShownAt(url: String?) = url?.substringBefore('#') == address
+
     fun fileFor(url: String): File? = when (url.substringBefore('#')) {
         address -> File("text/html", HTML, POLICY)
         scriptAddress -> File("text/javascript", script, POLICY)

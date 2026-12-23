@@ -6,9 +6,12 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -16,6 +19,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -40,6 +44,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /** Opens the server's dashboard and injects the shared UI into it. Everything else is in ui/. */
 class MainActivity : Activity() {
@@ -105,8 +110,38 @@ class MainActivity : Activity() {
             }
         }
         setContentView(frame)
+        start()
+    }
 
-        accounts.current?.let { open(it.server) } ?: editAccount(null)
+    private fun start() {
+        val owner = accounts.sharedOwner(separate)
+        val held = settings.getString(SHARED, null)
+        val show = {
+            owner?.let { settings.edit().putString(SHARED, it).apply() }
+            accounts.current?.let { open(it.server) } ?: editAccount(null)
+        }
+        // WebView gained or lost profiles since the last start. Another account's session is left.
+        if (held != null && owner != null && held != owner) {
+            clear(WebStorage.getInstance(), CookieManager.getInstance(), show)
+        } else {
+            show()
+        }
+    }
+
+    /** Without a restart, which would lose what someone is typing. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!::web.isInitialized) return
+        val color = getColor(R.color.background)
+        web.setBackgroundColor(color)
+        window.setBackgroundDrawable(ColorDrawable(color))
+        // Before Android 15 the system bars have colours of their own, which the icons match.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            val night = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+            window.insetsController?.setSystemBarsAppearance(if (night) 0 else light, light)
+        }
     }
 
     private fun open(server: String) {
@@ -134,6 +169,18 @@ class MainActivity : Activity() {
             .setTitle(R.string.load_failed)
             .setMessage(reason)
             .setPositiveButton(R.string.retry) { _, _ -> accounts.current?.let { open(it.server) } }
+            .setNeutralButton(R.string.accounts) { _, _ -> showAccounts() }
+            .ask()
+    }
+
+    /** Says why nothing happens, without taking the place of a form someone is filling in. */
+    private fun showBlocked(url: Uri) {
+        if (isFinishing || question?.isShowing == true) return
+        progress.visibility = View.GONE
+        AlertDialog.Builder(this)
+            .setTitle(R.string.blocked_title)
+            .setMessage(getString(R.string.blocked_address, blockedName(url.scheme, url.host)))
+            .setPositiveButton(android.R.string.ok, null)
             .setNeutralButton(R.string.accounts) { _, _ -> showAccounts() }
             .ask()
     }
@@ -179,7 +226,7 @@ class MainActivity : Activity() {
             addView(caption(R.string.name_title, name))
             addView(name)
             if (account != null) {
-                addView(flatButton(R.string.sign_out) { forget(account) { use(account) } })
+                addView(flatButton(R.string.sign_out) { forget(account) { reopen(account) } })
                 addView(flatButton(R.string.delete) { confirmDelete(account) })
             }
         }
@@ -207,7 +254,7 @@ class MainActivity : Activity() {
                     // The session belongs to the old server.
                     account.server != server -> forget(account) {
                         save(accounts.with(changed))
-                        use(changed)
+                        reopen(changed)
                     }
                     else -> save(accounts.with(changed)).also { showAccounts() }
                 }
@@ -229,6 +276,10 @@ class MainActivity : Activity() {
             .setNegativeButton(R.string.cancel, null)
             .ask()
     }
+
+    /** After its session ended. The account on screen stays the same one. */
+    private fun reopen(account: Account) =
+        if (account.id == accounts.current?.id) use(account) else showAccounts()
 
     /** Opens the account in a new WebView, so that no page of another one stays within reach. */
     private fun use(account: Account) {
@@ -302,10 +353,18 @@ class MainActivity : Activity() {
         val name = profileName(account)
         // A session that was not used since the app started can go as a whole.
         if (name != null && deleteProfile(name)) return then()
+        // A page that still runs could sign in again while its session is being removed.
+        if (isCurrent) {
+            web.stopLoading()
+            web.loadUrl("about:blank")
+        }
         val storage = name?.let { ProfileStore.getInstance().getOrCreateProfile(it).webStorage }
-        (storage ?: WebStorage.getInstance()).deleteAllData()
-        if (isCurrent) web.clearCache(true)
-        val cookies = cookiesOf(account)
+        clear(storage ?: WebStorage.getInstance(), cookiesOf(account), then, isCurrent)
+    }
+
+    private fun clear(storage: WebStorage, cookies: CookieManager, then: () -> Unit, cache: Boolean = true) {
+        storage.deleteAllData()
+        if (cache) web.clearCache(true)
         cookies.removeAllCookies {
             cookies.flush()
             if (!isDestroyed) then()
@@ -358,28 +417,44 @@ class MainActivity : Activity() {
     }
 
     private inner class Client : WebViewClient() {
+        /** A sign-in page was on screen, and its history is still there. */
+        private var beenAway = false
+
+        /** What the page loads besides itself. Filled on WebView's own thread. */
+        private val parts: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
         /** True keeps the WebView where it is. */
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            if (request.url.scheme == "pocket" && request.isForMainFrame) {
-                when (request.url.host) {
-                    "accounts" -> showAccounts()
-                    "open" -> if (request.hasGesture()) openOutside(request.url.getQueryParameter("url"))
+            val url = request.url
+            if (url.scheme == "https") return false
+            if (!request.isForMainFrame) return true
+            if (url.scheme != "pocket") {
+                showBlocked(url)
+            } else if (request.hasGesture()) {
+                when (url.host) {
+                    // Only our own page. A sign-in page has no business here.
+                    "accounts" -> if (ownPage?.isShownAt(view.url) == true) showAccounts()
+                    "open" -> openOutside(url.getQueryParameter("url"))
                 }
             }
-            return request.url.scheme != "https"
+            return true
         }
 
         override fun shouldInterceptRequest(
             view: WebView,
             request: WebResourceRequest,
         ): WebResourceResponse? {
-            val file = ownPage?.fileFor(request.url.toString()) ?: return null
+            val address = request.url.toString()
+            if (request.isForMainFrame) parts.remove(address) else parts.add(address)
+            val file = ownPage?.fileFor(address) ?: return null
             val headers = mapOf("Content-Security-Policy" to file.policy, "Cache-Control" to "no-store")
             return WebResourceResponse(file.type, "utf-8", 200, "OK", headers, file.text.byteInputStream())
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             progress.visibility = View.VISIBLE
+            parts.clear()
+            if (ownPage?.isShownAt(url) != true) beenAway = true
         }
 
         override fun onPageCommitVisible(view: WebView, url: String) {
@@ -388,6 +463,13 @@ class MainActivity : Activity() {
 
         override fun onPageFinished(view: WebView, url: String) {
             progress.visibility = View.GONE
+            // Back from signing in, Back must not lead to the sign-in pages again. view.url as well,
+            // because this can arrive late, when the next page is already on its way.
+            val page = ownPage ?: return
+            if (beenAway && page.isShownAt(url) && page.isShownAt(view.url)) {
+                view.clearHistory()
+                beenAway = false
+            }
         }
 
         override fun onReceivedError(
@@ -402,7 +484,8 @@ class MainActivity : Activity() {
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             handler.cancel()
-            showFailure(getString(R.string.bad_certificate))
+            // A picture or script with a bad certificate is left out, and the page stays.
+            if (error.url !in parts) showFailure(getString(R.string.bad_certificate))
         }
 
         /** Android took the memory of the page away. Without this the whole app would end. */
@@ -415,6 +498,9 @@ class MainActivity : Activity() {
     private companion object {
         const val ACCOUNTS = "accounts"
         const val CURRENT = "current"
+
+        /** Whose session WebView's shared store holds. */
+        const val SHARED = "shared"
 
         /** From before there were several accounts. */
         const val SERVER = "server"

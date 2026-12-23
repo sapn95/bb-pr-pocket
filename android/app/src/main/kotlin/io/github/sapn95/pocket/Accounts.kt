@@ -10,6 +10,9 @@ data class Account(val id: String, val name: String, val server: String) {
 data class Accounts(val all: List<Account>, private val chosen: String?) {
     val current get() = all.find { it.id == chosen } ?: all.firstOrNull()
 
+    /** Whose session the shared store holds: with profiles the first one's, else the one on screen. */
+    fun sharedOwner(separate: Boolean) = if (separate) FIRST else current?.id
+
     /** Adds the account, or replaces the one with the same id. */
     fun with(account: Account) =
         if (all.any { it.id == account.id }) {
