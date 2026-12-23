@@ -18,9 +18,11 @@ export function linkTarget(href, server) {
 function inApp(url, server) {
   if (!url.href.startsWith(`${server}/`)) return null;
   const path = url.href.slice(server.length).split(/[?#]/)[0];
-  const match = /^\/(projects|users)\/([^/]+)\/repos\/([^/]+)(?:\/pull-requests\/(\d+))?/.exec(
-    path,
-  );
+  // Only what the app has a page for. A file or a commit would get lost on the branch list.
+  const match =
+    /^\/(projects|users)\/([^/]+)\/repos\/([^/]+)(?:\/browse|\/branches|\/pull-requests\/(\d+)(?:\/(?:overview|diff|commits))?)?\/?$/.exec(
+      path,
+    );
   if (!match) return null;
   const [, kind, owner, slug, id] = match;
   try {

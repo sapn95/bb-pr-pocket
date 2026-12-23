@@ -100,13 +100,17 @@ const it = test.extend({
       missing: new Set(),
       override: {},
       refuse: false,
+      user: "me",
       hook: () => false,
     };
     const server = createServer((request, response) => {
       const url = new URL(request.url, "http://localhost");
       state.seen.push(`${request.method} ${url.pathname}${url.search}`);
       const json = (status, body) => {
-        response.writeHead(status, { "Content-Type": "application/json", "X-AUSERNAME": "me" });
+        response.writeHead(status, {
+          "Content-Type": "application/json",
+          "X-AUSERNAME": state.user,
+        });
         response.end(JSON.stringify(body));
       };
       if (url.pathname.startsWith("/rest/")) {
@@ -194,6 +198,9 @@ it("inbox, pull request and diff", async ({ page, server }) => {
     "href",
     "pocket://open?url=https%3A%2F%2Fgit.example.org%2Fa",
   );
+  // The policy above would block the scripts anyway, so no element of theirs may exist at all.
+  await expect(page.locator("header img, main img, main script")).toHaveCount(0);
+  await expect(page.locator('a[href^="javascript:" i]')).toHaveCount(0);
   expect(await page.evaluate(() => window.hacked)).toBeUndefined();
   await expect(page.getByText("Paragraph 19")).not.toBeInViewport();
   await page.getByRole("button", { name: "Show all" }).click();
@@ -245,7 +252,8 @@ it("the inbox shows your own verdict and can filter by it", async ({ page, serve
   await expect(page.getByRole("button", { name: "Needs work" })).toBeVisible();
   await page.goBack({ waitUntil: "commit" });
   await expect(chip("Not reviewed 2")).toHaveAttribute("aria-pressed", "true");
-  await expect(cards).toHaveCount(2);
+  await expect(page.getByLabel("Search title")).toHaveValue("change 4");
+  await expect(cards).toHaveCount(1);
 
   // Your own pull requests have no verdict of yours.
   await page.getByRole("link", { name: "Mine" }).click();
@@ -530,4 +538,239 @@ it("going back does not ask the server again", async ({ page, server }) => {
   await expect(page.getByText(pr.title)).toBeVisible();
   const asked = server.seen.filter((line) => line.includes("/dashboard/pull-requests"));
   expect(asked).toHaveLength(1);
+});
+
+/** Holds back the answer of one request until it is told what to say. */
+function held(server, method, ending) {
+  const hold = { answer: null };
+  server.hook = ({ request, path, json }) => {
+    if (request.method !== method || !path.endsWith(ending)) return false;
+    hold.answer = json;
+    return true;
+  };
+  return hold;
+}
+const back = (page) => page.getByRole("link", { name: "Back" }).click();
+
+for (const [name, ending] of [
+  ["the build is checked", "/commits/stats/abc"],
+  ["your user is looked up", "/rest/api/latest/users"],
+]) {
+  it(`leaving while ${name} sends no approval`, async ({ page, server }) => {
+    // Without yourself among the reviewers, your user has to be looked up first.
+    server.override[base] = ending.endsWith("users") ? pr : reviewed("UNAPPROVED");
+    await server.open("#/pr/EX/demo/7");
+    const approve = page.getByRole("button", { name: "Approve" });
+    await expect(approve).toBeVisible();
+    await expect(page.getByText("Build passed")).toBeVisible();
+    const hold = held(server, "GET", ending);
+    await approve.click();
+    await expect.poll(() => hold.answer !== null).toBe(true);
+    await back(page);
+    await expect(page.getByRole("heading", { name: "Pull requests" })).toBeVisible();
+    hold.answer(200, ending.endsWith("users") ? last([{ name: "me", slug: "me" }]) : {});
+    await page.waitForTimeout(500);
+    expect(server.seen.filter((line) => line.startsWith("PUT"))).toEqual([]);
+  });
+}
+
+it("a review that fails after you left is still reported", async ({ page, server }) => {
+  server.override[base] = reviewed("UNAPPROVED");
+  await server.open("#/pr/EX/demo/7");
+  const hold = held(server, "PUT", "/participants/me-slug");
+  await page.getByRole("button", { name: "Needs work" }).click();
+  await expect.poll(() => hold.answer !== null).toBe(true);
+  await back(page);
+  await expect(page.getByRole("heading", { name: "Pull requests" })).toBeVisible();
+  hold.answer(409, { errors: [{ message: "Newer commit" }] });
+  await expect(page.getByRole("alert")).toContainText("EX/demo #7: Not saved: Newer commit");
+  await page.getByRole("link", { name: "Repositories" }).click();
+  await expect(page.getByRole("alert")).toContainText("Not saved: Newer commit");
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+it("a merge that fails after you left is still reported", async ({ page, server }) => {
+  server.override[base] = { ...pr, version: 3 };
+  server.override[`${base}/merge`] = { canMerge: true, vetoes: [] };
+  await server.open("#/pr/EX/demo/7");
+  await page.getByRole("button", { name: "Merge" }).click();
+  const hold = held(server, "POST", "/merge");
+  await page.getByRole("button", { name: "Merge now" }).click();
+  await expect.poll(() => hold.answer !== null).toBe(true);
+  await back(page);
+  await expect(page.getByRole("heading", { name: "Pull requests" })).toBeVisible();
+  hold.answer(409, { errors: [{ message: "Out of date" }] });
+  await expect(page.getByRole("alert")).toContainText("EX/demo #7: Not merged: Out of date");
+});
+
+for (const [name, start] of [
+  ["the pull request", "#/pr/EX/demo/7"],
+  ["a file", "#/pr/EX/demo/7/src/new.txt"],
+]) {
+  it(`after ${name}, a newer commit has to be looked at before approving`, async ({
+    page,
+    server,
+  }) => {
+    server.override[base] = reviewed("UNAPPROVED");
+    await server.open(start);
+    await expect(page.locator(start.endsWith("txt") ? ".code" : ".acts")).toBeVisible();
+    server.override[base] = {
+      ...reviewed("UNAPPROVED"),
+      fromRef: { ...pr.fromRef, latestCommit: "def" },
+    };
+    server.override["/rest/build-status/latest/commits/stats/def"] = { successful: 1 };
+    // Past the minute for which answers are kept.
+    await page.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 61000;
+    });
+    if (start.endsWith("txt")) await back(page);
+    else await page.getByRole("button", { name: "Reload" }).click();
+    await expect(page.getByText("Reviewers (")).toBeVisible();
+    await page.getByRole("button", { name: "Approve" }).click();
+    await expect(page.getByText("New commits arrived since you looked.")).toBeVisible();
+    expect(server.bodies).toEqual([]);
+    await page.getByRole("button", { name: "Look again" }).click();
+    await page.getByRole("button", { name: "Approve" }).click();
+    await expect(page.getByRole("button", { name: "Unapprove" })).toBeVisible();
+    expect(server.bodies).toEqual([{ status: "APPROVED", lastReviewedCommit: "def" }]);
+  });
+}
+
+it("a text nested too deeply is shown as it is, and the page still works", async ({
+  page,
+  server,
+}) => {
+  server.override[base] = {
+    ...reviewed("UNAPPROVED"),
+    description: `${">".repeat(30000)} deep`,
+  };
+  await server.open("#/pr/EX/demo/7");
+  await expect(page.getByRole("button", { name: "Approve" })).toBeVisible();
+  await expect(page.locator(".text.raw")).toContainText(">>>");
+});
+
+it("an encoded user name is still you", async ({ page, server }) => {
+  server.override[base] = {
+    ...pr,
+    reviewers: [{ user: { displayName: "Me", name: "me@example.org", slug: "me" } }],
+  };
+  server.user = "me%40example.org";
+  await server.open("#/pr/EX/demo/7");
+  // Only a reviewer can say that it needs work.
+  await expect(page.getByRole("button", { name: "Needs work" })).toBeVisible();
+});
+
+it("a branch of a fork links to the pull request where it goes", async ({ page, server }) => {
+  const to = { toRef: { repository: { slug: "upstream", project: { key: "UP" } } } };
+  server.override[`${repo}/branches`] = last([
+    {
+      id: "refs/heads/x",
+      displayId: "x",
+      metadata: { "p:outgoing-pull-request-metadata": { pullRequest: { id: 3, ...to } } },
+    },
+  ]);
+  await server.open("#/repo/EX/demo/branches");
+  await expect(page.getByRole("link", { name: "#3" })).toHaveAttribute(
+    "href",
+    "#/pr/UP/upstream/3",
+  );
+});
+
+it("only the cards near the screen ask for their build, a few at a time", async ({
+  page,
+  server,
+}) => {
+  const many = Array.from({ length: 60 }, (_, i) => ({
+    ...pr,
+    id: i + 1,
+    title: `Change ${i + 1}`,
+    fromRef: { displayId: "f", latestCommit: `c${i + 1}` },
+  }));
+  server.override["/rest/api/latest/dashboard/pull-requests"] = last(many);
+  const open = [];
+  let answering = false;
+  server.hook = ({ path, json }) => {
+    if (!path.includes("/commits/stats/")) return false;
+    if (answering) json(200, { successful: 1 });
+    else open.push(json);
+    return true;
+  };
+  const asked = () => server.seen.filter((line) => line.includes("/commits/stats/"));
+  await server.open();
+  await expect.poll(() => open.length).toBe(4);
+  await page.waitForTimeout(500);
+  expect(asked()).toHaveLength(4);
+  answering = true;
+  for (const json of open) json(200, { successful: 1 });
+  const card = (n) => page.locator("a.item").nth(n - 1);
+  await expect(card(1)).toContainText("Build passed");
+  await page.waitForTimeout(500);
+  expect(asked().length).toBeLessThan(30);
+  expect(asked().join()).not.toContain("/c60");
+  await card(60).scrollIntoViewIfNeeded();
+  await expect(card(60)).toContainText("Build passed");
+});
+
+const scrolled = (page) => page.locator("main").evaluate((node) => node.scrollTop);
+const scrollTo = (page, top) =>
+  page.locator("main").evaluate((node, value) => (node.scrollTop = value), top);
+
+it("back from a long page returns to the same place", async ({ page, server }) => {
+  server.override["/rest/api/latest/dashboard/pull-requests"] = last(
+    Array.from({ length: 30 }, (_, i) => ({ ...pr, title: `Change ${i}` })),
+  );
+  await server.open();
+  await expect(page.locator("a.item")).toHaveCount(30);
+  await scrollTo(page, 1500);
+  // Cards grow when their build state arrives, so leave only once those on screen have it.
+  await expect(page.locator("a.item").nth(15)).toContainText("Build passed");
+  await page.waitForTimeout(300);
+  const top = await scrolled(page);
+  expect(top).toBeGreaterThan(1000);
+  await page
+    .locator("a.item")
+    .nth(15)
+    .evaluate((node) => node.click());
+  await expect(page.getByText("Reviewers (")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await back(page);
+  await expect(page.locator("a.item")).toHaveCount(30);
+  await expect.poll(() => scrolled(page)).toBe(top);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+});
+
+it("the Back link goes where you came from, and adds nothing to the history", async ({
+  page,
+  server,
+}) => {
+  const at = () => page.evaluate(() => location.hash);
+  await server.open("#/mine");
+  await page.getByText(pr.title).click();
+  await page.getByRole("link", { name: /src\/new.txt move/ }).click();
+  await page.getByRole("link", { name: "Next file" }).click();
+  await expect(page.getByText("Binary file")).toBeVisible();
+  await back(page);
+  await expect.poll(at).toBe("#/pr/EX/demo/7");
+  await expect(page.getByText("Reviewers (")).toBeVisible();
+  await back(page);
+  await expect.poll(at).toBe("#/mine");
+  // Forward again, so nothing was pushed on top of the pull request.
+  await page.goForward({ waitUntil: "commit" });
+  await expect.poll(at).toBe("#/pr/EX/demo/7");
+});
+
+it("a search that is still waiting to start leaves the next page's address alone", async ({
+  page,
+  server,
+}) => {
+  await server.open("#/search");
+  const field = page.getByLabel("Search repositories and code");
+  await field.fill("demo");
+  await expect(page.getByRole("link", { name: "Demo EX" })).toBeVisible();
+  await field.fill("demox");
+  await page.getByRole("link", { name: "Demo EX" }).click();
+  await page.waitForTimeout(800);
+  expect(await page.evaluate(() => location.hash)).toBe("#/repo/EX/demo/branches");
 });

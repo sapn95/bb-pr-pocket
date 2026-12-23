@@ -24,7 +24,9 @@ import {
   repoHash,
   retryDelay,
   reviewActions,
+  stepsBack,
   threadsOf,
+  userName,
   verdictOf,
 } from "./core.mjs";
 import { markdown } from "./markdown.mjs";
@@ -49,6 +51,9 @@ function start() {
   const SLOW_MS = 5000;
   const FRESH_MS = 60000;
   const RECONNECT_MS = 5000;
+  // Build states asked for at the same time, and how far outside the screen a card counts as near.
+  const BUILDS_AT_ONCE = 4;
+  const NEAR = "400px 0px";
   // The app around this page answers here with its own list of accounts.
   const ACCOUNTS = "pocket://accounts";
   // The Android app serves an empty page of its own here. Elsewhere this is Bitbucket's page.
@@ -112,6 +117,7 @@ function start() {
     .add { background: var(--add); } .del { background: var(--del); } .hunk { padding: 6px 12px; color: var(--dim); }
     .note { position: sticky; left: 12px; width: min(calc(100vw - 24px), 640px); margin: 6px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 14px/1.45 system-ui, sans-serif; white-space: normal; overflow-wrap: anywhere; }
     .note .text, .item .text { font-size: 14px; margin-top: 2px; } .reply { margin: 8px 0 0 12px; }
+    .text.raw { white-space: pre-wrap; } .notices { flex: none; max-height: 40%; overflow-y: auto; }
   `;
 
   const mount = document.createElement("div");
@@ -139,7 +145,8 @@ function start() {
     document.body.style.margin = "0";
     document.body.append(mount);
     // open() drops all listeners, so they are added here each time.
-    window.addEventListener("hashchange", () => render());
+    window.addEventListener("popstate", track);
+    window.addEventListener("hashchange", () => render(false, true));
     window.addEventListener("online", () => root.querySelector("main > .fail") && render());
     // Chromium can still load the original page over ours. Then take over again.
     for (const event of ["DOMContentLoaded", "load"]) {
@@ -168,6 +175,48 @@ function start() {
   }
   const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
+  /** The entry on screen, with the addresses of those of ours behind it in the history. */
+  let current = { hash: "", trail: [] };
+  function track() {
+    const { hash } = location;
+    // A new entry has no state yet. A tap on the address already shown replaces the entry.
+    const trail =
+      history.state?.trail ??
+      (hash === current.hash ? current.trail : [...current.trail, current.hash]);
+    history.replaceState({ trail }, "");
+    current = { hash, trail };
+  }
+
+  /** What to put back when an address is shown again. */
+  const memories = new Map();
+  const keyOf = (hash) => JSON.stringify(parseRoute(hash));
+  function memory(key) {
+    if (!memories.has(key)) memories.set(key, {});
+    return memories.get(key);
+  }
+  /** The address whose content is on screen, and where its list still has to scroll to. */
+  let shown = null;
+  let place = 0;
+  function settle() {
+    const main = root.querySelector("main");
+    if (!main || !place) return;
+    main.scrollTop = place;
+    if (main.scrollTop >= place - 1) place = 0;
+  }
+
+  /** Failures of writes whose page you have left. They stay until you dismiss them. */
+  const notices = h("div", { class: "notices" });
+  function report(route, text) {
+    const note = h(
+      "div",
+      { class: "item fail", role: "alert" },
+      h("p", null, `${route.project}/${route.repo} #${route.id}: ${text}`),
+      h("a", { class: "btn", href: prHash(route) }, "Open"),
+      h("button", { class: "btn", onclick: () => note.remove() }, "Dismiss"),
+    );
+    notices.append(note);
+  }
+
   /** The name of the signed-in user. Bitbucket puts it on every answer. */
   let me = null;
 
@@ -189,7 +238,7 @@ function start() {
           signal: AbortSignal.timeout(once ? CHANGE_TIMEOUT_MS : TIMEOUT_MS),
         });
         if (response.type === "opaqueredirect" || response.status === 401) throw new SignedOut();
-        me = response.headers.get("X-AUSERNAME") ?? me;
+        me = userName(response.headers.get("X-AUSERNAME")) ?? me;
         retryAfter = response.headers.get("Retry-After");
         const isJson = /json/.test(response.headers.get("Content-Type"));
         const data = isJson ? await response.json() : null;
@@ -228,8 +277,15 @@ function start() {
     render();
   }
 
-  /** Your own verdict on a pull request. */
-  async function review(route, pr, status) {
+  /** For each pull request, the commit you last looked at. */
+  const seen = new Map();
+  /** Keeps the first one, until you are told that there is a newer one. */
+  function see(api, pr) {
+    if (!seen.has(api)) seen.set(api, pr.fromRef.latestCommit);
+  }
+
+  /** Your own verdict on a pull request. `go` says whether it is still wanted. */
+  async function review(route, pr, status, go) {
     const everyone = [...pr.reviewers, ...(pr.participants ?? [])];
     let user = everyone.map((person) => person.user).find((candidate) => isUser(candidate, me));
     if (!user) {
@@ -240,6 +296,7 @@ function start() {
     // With the commit on screen, the server refuses if a newer one has arrived.
     const lastReviewedCommit = pr.fromRef.latestCommit;
     const path = `${prApi(route)}/participants/${encodeURIComponent(user.slug)}`;
+    if (!go()) return;
     try {
       await request(path, "PUT", { status, lastReviewedCommit });
     } finally {
@@ -312,8 +369,15 @@ function start() {
 
   const build = (node) =>
     typeof node === "string" ? node : h(node[0], node[1], ...node[2].map(build));
-  const rich = (text) =>
-    h("div", { class: "text" }, markdown(text, location.origin + context).map(build));
+  function rich(text) {
+    try {
+      return h("div", { class: "text" }, markdown(text, location.origin + context).map(build));
+    } catch (error) {
+      // Nested deeply enough, a text overflows the stack. The rest of the page must still work.
+      console.error(error);
+      return h("div", { class: "text raw" }, text);
+    }
+  }
 
   /** Cuts a long text, so that what follows stays within reach. */
   function foldable(node) {
@@ -366,12 +430,59 @@ function start() {
     none: [null, "No build"],
     unknown: [null, "Build unknown"],
   };
-  const buildBadge = (state) => span(BUILD[state][1], BUILD[state][0]);
+  const buildBadge = (state) => span(BUILD[state][1], BUILD[state][0] ?? "");
 
+  /** Badges that wait for their state, and those of them near the screen. */
+  const badges = new WeakMap();
+  const near = new Set();
+  let watcher;
+  let asking = 0;
+  /** The last state of each commit, so that a list drawn again keeps the height of its cards. */
+  const built = new Map();
   function liveBadge(pr) {
-    const badge = span("Build …");
-    getBuild(pr).then((state) => badge.replaceWith(buildBadge(state)));
+    const known = built.get(pr.fromRef.latestCommit);
+    const badge = known ? buildBadge(known) : span("Build …");
+    badge.classList.add("build");
+    badges.set(badge, pr);
     return badge;
+  }
+  function askBuilds() {
+    for (const badge of near) {
+      if (asking >= BUILDS_AT_ONCE) return;
+      near.delete(badge);
+      if (!badge.isConnected) continue;
+      watcher.unobserve(badge);
+      badge.classList.remove("build");
+      asking++;
+      const pr = badges.get(badge);
+      getBuild(pr).then((state) => {
+        built.set(pr.fromRef.latestCommit, state);
+        badge.replaceWith(buildBadge(state));
+        asking--;
+        askBuilds();
+      });
+    }
+  }
+  /** Watches the badges in the list on screen. Call it whenever cards have been added. */
+  function watchBuilds() {
+    const main = root.querySelector("main");
+    if (!main) return;
+    // The margin only counts for the box that scrolls, so each list needs its own watcher.
+    if (watcher?.root !== main) {
+      watcher?.disconnect();
+      near.clear();
+      watcher = new IntersectionObserver(
+        (entries) => {
+          for (const { target, isIntersecting } of entries) {
+            if (isIntersecting) near.add(target);
+            else near.delete(target);
+          }
+          askBuilds();
+        },
+        { root: main, rootMargin: NEAR },
+      );
+    }
+    for (const badge of main.querySelectorAll(".build")) watcher.observe(badge);
   }
 
   function item({ title, href, sub, meta, mono, isRef }, ...more) {
@@ -385,6 +496,14 @@ function start() {
     );
   }
 
+  /** Goes back to where you came from, if that is in the history. Else the link is followed. */
+  function goBack(event) {
+    const steps = stepsBack(location.hash, current.trail);
+    if (!steps) return;
+    event.preventDefault();
+    history.go(-steps);
+  }
+
   const top = ({ title, sub, back }, tabs) =>
     h(
       "div",
@@ -392,8 +511,19 @@ function start() {
       h(
         "header",
         { class: back ? "sub" : null },
-        back ? h("a", { class: "icon", href: back, "aria-label": "Back" }, icon("back")) : null,
-        h("div", null, h("h1", null, title), sub ? h("div", { class: "dim mono ref" }, sub) : null),
+        back
+          ? h(
+              "a",
+              { class: "icon", href: back, "aria-label": "Back", onclick: goBack },
+              icon("back"),
+            )
+          : null,
+        h(
+          "div",
+          null,
+          h("h1", { tabindex: "-1" }, title),
+          sub ? h("div", { class: "dim mono ref" }, sub) : null,
+        ),
         h("button", { class: "icon", onclick: reload, "aria-label": "Reload" }, icon("reload")),
         back
           ? null
@@ -424,14 +554,16 @@ function start() {
     );
 
   /** A text field with a list under it that follows what is typed. `more` goes under the field. */
-  function finder({ label, value = "", load, more }) {
+  function finder({ label, value, load, more }) {
     const input = h("input", {
       id: "finder",
       type: "search",
       autocapitalize: "none",
       autocorrect: "off",
     });
-    input.value = value;
+    // A value that is given comes from the address, which then remembers it.
+    const saved = value === undefined ? memory(keyOf(location.hash)) : {};
+    input.value = value ?? saved.typed ?? "";
     const list = h("div", { "aria-live": "polite" });
     let turn = 0;
     let timer;
@@ -449,11 +581,17 @@ function start() {
       } finally {
         clearTimeout(slow);
       }
-      if (mine === turn) list.replaceChildren(...nodes.flat(2).filter(Boolean));
+      if (mine !== turn) return;
+      list.replaceChildren(...nodes.flat(2).filter(Boolean));
+      settle();
+      watchBuilds();
     }
     input.addEventListener("input", () => {
+      saved.typed = input.value;
+      place = 0;
       clearTimeout(timer);
-      timer = setTimeout(update, 300);
+      // Not once the page is gone: the search would then rewrite another page's address.
+      timer = setTimeout(() => input.isConnected && update(), 300);
     });
     update();
     const field = h("div", { class: "field" }, h("label", { for: "finder" }, label), input);
@@ -572,26 +710,45 @@ function start() {
 
     async function send(status) {
       bar.replaceChildren(wait("Sending …"));
+      let started = false;
       try {
-        await review(route, pr, status);
+        // Nothing is sent once you have left the page.
+        await review(route, pr, status, () => (started = bar.isConnected));
       } catch (error) {
-        if (error instanceof SignedOut && signIn()) return;
+        const here = bar.isConnected;
+        if (!here && !started) return;
+        const signedOut = error instanceof SignedOut;
+        if (here && signedOut && signIn()) return;
         // Without an answer the review may have arrived all the same.
         const unsure = error.status === 0 || error.status >= 500;
-        const text = `${error.message} Reload to see whether your review was saved.`;
-        bar.replaceChildren(
-          say(unsure ? text : `Not saved: ${error.message}`),
-          button("Reload", true, reload),
-        );
+        const why = signedOut ? "you are signed out." : error.message;
+        const text = unsure
+          ? `${error.message} Reload to see whether your review was saved.`
+          : `Not saved: ${why}`;
+        if (!here) return report(route, text);
+        bar.replaceChildren(say(text), button("Reload", true, reload));
         return;
       }
       if (bar.isConnected) render();
     }
+    function lookAgain() {
+      seen.set(prApi(route), pr.fromRef.latestCommit);
+      reload();
+    }
     async function choose({ status }) {
       if (status !== "APPROVED") return send(status);
+      if (seen.get(prApi(route)) !== pr.fromRef.latestCommit) {
+        bar.replaceChildren(
+          say("New commits arrived since you looked. Look at the changes again."),
+          button("Cancel", false, reset),
+          button("Look again", true, lookAgain),
+        );
+        return;
+      }
       bar.replaceChildren(wait("Checking the build …"));
       // Asked again, because the page may have been open for a while.
       const doubt = buildDoubt(await getBuild(pr, request));
+      if (!bar.isConnected) return;
       if (!doubt) return send(status);
       bar.replaceChildren(
         say(doubt),
@@ -652,7 +809,7 @@ function start() {
           button(doubt ? "Merge anyway" : "Merge now", () => send(now)),
         );
       } catch (error) {
-        refused(error);
+        if (box.isConnected) refused(error);
       }
     }
     async function send(now) {
@@ -660,13 +817,15 @@ function start() {
       try {
         await merge(route, now);
       } catch (error) {
-        if (error instanceof SignedOut) return refused(error);
+        const here = box.isConnected;
+        const signedOut = error instanceof SignedOut;
+        if (here && signedOut) return refused(error);
         // Without an answer the merge may have happened all the same.
         const unsure = error.status === 0 || error.status === 200 || error.status >= 500;
         const text = unsure
           ? `${error.message} Reload to see whether it was merged.`
-          : `Not merged: ${error.message}`;
-        return show(say(text), again());
+          : `Not merged: ${signedOut ? "you are signed out." : error.message}`;
+        return here ? show(say(text), again()) : report(route, text);
       }
       if (box.isConnected) render();
     }
@@ -688,6 +847,7 @@ function start() {
       part(`${api}/changes`),
       part(`${api}/activities`),
     ]);
+    see(api, pr);
     const heading = (name, count, { error }) => [
       h("h2", null, error ? name : `${name} (${count})`),
       error ? failed(error, reload) : null,
@@ -762,6 +922,11 @@ function start() {
   const codeBox = (rows) => h("div", { class: "code" }, h("div", { class: "lines" }, rows));
 
   async function fileDiff(route) {
+    // Asked before the diff, so that the commit noted is never newer than what is shown.
+    await get(prApi(route)).then(
+      (pr) => see(prApi(route), pr),
+      () => {},
+    );
     const changes = (await getAll(`${prApi(route)}/changes`)).values.map(changeOf);
     const index = changes.findIndex((change) => change.path === route.path);
     // Without the old name a rename reads as a new file.
@@ -878,7 +1043,11 @@ function start() {
                       branch.distance ? span(branch.distance) : null,
                       buildBadge(branch.build),
                       branch.pr
-                        ? h("a", { href: prHash({ ...route, id: branch.pr }) }, `#${branch.pr}`)
+                        ? h(
+                            "a",
+                            { href: prHash({ ...route, ...branch.prRepo, id: branch.pr }) },
+                            `#${branch.pr}`,
+                          )
                         : null,
                     ),
                   ),
@@ -952,11 +1121,10 @@ function start() {
       value: route.query,
       load: async (query) => {
         // Kept in the address, so that going back from a hit finds the results again.
-        history.replaceState(
-          null,
-          "",
-          query ? `#/search?q=${encodeURIComponent(query)}` : "#/search",
-        );
+        const hash = query ? `#/search?q=${encodeURIComponent(query)}` : "#/search";
+        history.replaceState(history.state, "", hash);
+        current.hash = hash;
+        if (shown) shown = keyOf(hash);
         if (query.length < 2) return [message("Type at least two letters.")];
         const [repoList, code] = await Promise.all([findRepos(query), findCode(query)]);
         return [
@@ -1016,13 +1184,26 @@ function start() {
   const views = { inbox, pr: pullRequest, diff: fileDiff, repos, project, repo, search };
   let latest = 0;
 
-  async function render(quiet = false) {
+  function paint(nodes) {
+    root.replaceChildren(notices, ...nodes);
+    watchBuilds();
+  }
+  const focusHeading = () => root.querySelector("h1")?.focus({ preventScroll: true });
+
+  async function render(quiet = false, moved = false) {
     const mine = ++latest;
     const route = parseRoute(location.hash);
-    if (!quiet) root.replaceChildren(...frame(route, waiting()));
+    const old = root.querySelector("main");
+    if (old && shown) memory(shown).top = old.scrollTop;
+    shown = null;
+    place = 0;
+    if (!quiet) paint(frame(route, waiting()));
+    if (moved) focusHeading();
     let nodes;
+    let ok = false;
     try {
       nodes = await views[route.view](route);
+      ok = true;
     } catch (error) {
       if (mine !== latest) return;
       if (error instanceof SignedOut && signIn()) return;
@@ -1031,12 +1212,20 @@ function start() {
       if (error.status === 0) setTimeout(() => mine === latest && render(true), RECONNECT_MS);
     }
     // A slow answer must not paint over the page the user has moved on to.
-    if (mine === latest) root.replaceChildren(...nodes);
+    if (mine !== latest) return;
+    paint(nodes);
+    if (moved) focusHeading();
+    if (!ok) return;
+    shown = keyOf(location.hash);
+    place = memory(shown).top ?? 0;
+    settle();
   }
 
   takeOver();
   const back = sessionStorage.getItem("pocket-back");
   sessionStorage.removeItem("pocket-back");
-  if (back && !location.hash) history.replaceState(null, "", back);
+  if (back && !location.hash) history.replaceState(history.state, "", back);
+  history.replaceState({ trail: history.state?.trail ?? [] }, "");
+  current = { hash: location.hash, trail: history.state.trail };
   render();
 }

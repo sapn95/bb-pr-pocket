@@ -284,3 +284,36 @@ test("asking again: soon, not for ever, and not when it cannot help", () => {
   assert.equal(core.retryDelay(0, 503, "Wed, 21 Oct 2026 07:28:00 GMT"), null);
   assert.equal(core.retryDelay(0, 404), null);
 });
+
+test("a user name may come URL-encoded, or not", () => {
+  assert.equal(core.userName("ann%40example.org"), "ann@example.org");
+  assert.equal(core.userName("ann@example.org"), "ann@example.org");
+  assert.equal(core.userName("100%"), "100%");
+  assert.equal(core.userName(null), null);
+});
+
+test("a branch knows where its pull request goes, if the server says so", () => {
+  const branch = (pullRequest) =>
+    core.branchOf({ metadata: { "p:outgoing-pull-request-metadata": { pullRequest } } });
+  const repository = { slug: "up", project: { key: "UP" } };
+  assert.deepEqual(branch({ id: 3, toRef: { repository } }).prRepo, { project: "UP", repo: "up" });
+  assert.equal(branch({ id: 3 }).prRepo, undefined);
+  assert.equal(branch({ id: 3 }).pr, 3);
+});
+
+test("names of object properties are not entities", () => {
+  assert.equal(core.unescape("&constructor; &toString; &amp;"), "&constructor; &toString; &");
+});
+
+test("how far the Back link goes", () => {
+  const list = "#/mine";
+  const pr = "#/pr/EX/demo/7";
+  assert.equal(core.stepsBack(pr, [list]), 1);
+  assert.equal(core.stepsBack(pr, []), 0);
+  assert.equal(core.stepsBack(pr, [list, `${pr}/a.txt`]), 2);
+  assert.equal(core.stepsBack(`${pr}/b.txt`, [list, pr, `${pr}/a.txt`]), 2);
+  assert.equal(core.stepsBack(`${pr}/a.txt`, []), 0);
+  assert.equal(core.stepsBack(`${pr}/a.txt`, ["#/pr/EX/demo/8"]), 0);
+  const repo = "#/repo/EX/demo/files";
+  assert.equal(core.stepsBack(`${repo}/src`, ["#/project/EX", repo]), 2);
+});
