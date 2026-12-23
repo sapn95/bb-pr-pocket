@@ -11,6 +11,7 @@ import {
   flattenComment,
   foldersFirst,
   hitPieces,
+  isUser,
   matchesPr,
   mergeBlocks,
   parseRoute,
@@ -24,6 +25,7 @@ import {
   retryDelay,
   reviewActions,
   threadsOf,
+  verdictOf,
 } from "./core.mjs";
 import { markdown } from "./markdown.mjs";
 
@@ -78,6 +80,9 @@ function start() {
     .acts .main { border-color: var(--link); background: var(--link); color: var(--card); font-weight: 600; }
     main { flex: 1; min-height: 0; padding: 0 max(0px, (100% - 900px) / 2) 16px; overflow: hidden auto; overscroll-behavior: contain; }
     .field { padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); } label { display: block; margin-bottom: 4px; color: var(--dim); font-size: 13px; }
+    .chips { display: grid; grid-template-columns: repeat(4, auto); gap: 6px; margin-top: 10px; }
+    .chips button { display: flex; flex-direction: column-reverse; align-items: center; justify-content: center; min-height: 50px; padding: 0; border: 1px solid var(--edge); border-radius: 6px; background: none; color: var(--dim); font: inherit; font-size: 12px; cursor: pointer; }
+    .chips b { color: var(--fg); font-size: 16px; line-height: 1.2; } .chips [aria-pressed="true"], .chips [aria-pressed="true"] b { border-color: var(--link); background: var(--link); color: var(--card); }
     input { width: 100%; height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 6px; background: var(--card); color: var(--fg); font: inherit; }
     .item { display: block; padding: 11px 16px; background: var(--card); border-bottom: 1px solid var(--line); color: var(--fg); text-decoration: none; overflow-wrap: anywhere; }
     .title { font-weight: 600; } .mono { font-family: ui-monospace, Menlo, monospace; } .title.mono { font-size: 15px; font-weight: 500; }
@@ -224,10 +229,10 @@ function start() {
   /** Your own verdict on a pull request. */
   async function review(route, pr, status) {
     const everyone = [...pr.reviewers, ...(pr.participants ?? [])];
-    let user = everyone.map((person) => person.user).find((candidate) => candidate.name === me);
+    let user = everyone.map((person) => person.user).find((candidate) => isUser(candidate, me));
     if (!user) {
       const found = await get(`/rest/api/latest/users?filter=${encodeURIComponent(me)}&limit=100`);
-      user = found.values.find((candidate) => candidate.name === me);
+      user = found.values.find((candidate) => isUser(candidate, me));
     }
     if (!user) throw new Error("Your user was not found.");
     // With the commit on screen, the server refuses if a newer one has arrived.
@@ -414,8 +419,8 @@ function start() {
       ),
     );
 
-  /** A text field with a list under it that follows what is typed. */
-  function finder({ label, value = "", load }) {
+  /** A text field with a list under it that follows what is typed. `more` goes under the field. */
+  function finder({ label, value = "", load, more }) {
     const input = h("input", {
       id: "finder",
       type: "search",
@@ -447,7 +452,19 @@ function start() {
       timer = setTimeout(update, 300);
     });
     update();
-    return [h("div", { class: "field" }, h("label", { for: "finder" }, label), input), list];
+    const field = h("div", { class: "field" }, h("label", { for: "finder" }, label), input);
+    if (more) field.append(more(update));
+    return [field, list];
+  }
+
+  const VERDICT = {
+    UNAPPROVED: [null, "Not reviewed yet"],
+    NEEDS_WORK: ["bad", "You: needs work"],
+    APPROVED: ["good", "✓ You approved"],
+  };
+  function myBadge(pr) {
+    const [tone, text] = VERDICT[verdictOf(pr, me)] ?? [];
+    return text ? span(text, tone) : null;
   }
 
   function prItem(pr) {
@@ -461,6 +478,7 @@ function start() {
         span(pr.author.user.displayName),
         age(pr.updatedDate),
         liveBadge(pr),
+        myBadge(pr),
         pr.draft ? span("Draft") : null,
         commentCount ? span(`${commentCount} comments`) : null,
         openTaskCount ? span(`${openTaskCount} open tasks`, "bad") : null,
@@ -468,15 +486,44 @@ function start() {
     });
   }
 
+  /** The verdict to show in the inbox, or null for all. It stays when you come back from a page. */
+  let wanted = null;
+  function verdictChips(prs, update) {
+    const choices = [
+      ["All", null],
+      ["Not reviewed", "UNAPPROVED"],
+      ["Needs work", "NEEDS_WORK"],
+      ["Approved", "APPROVED"],
+    ];
+    const buttons = choices.map(([label, verdict]) => {
+      const count = prs.filter((pr) => !verdict || verdictOf(pr, me) === verdict).length;
+      const onclick = () => {
+        wanted = verdict;
+        mark();
+        update();
+      };
+      return h("button", { onclick }, span(label), " ", h("b", null, String(count)));
+    });
+    const mark = () =>
+      choices.forEach(([, verdict], i) =>
+        buttons[i].setAttribute("aria-pressed", String(verdict === wanted)),
+      );
+    mark();
+    return h("div", { class: "chips", role: "group", "aria-label": "Your review" }, buttons);
+  }
+
   /** Open pull requests with a search field. It filters what is loaded, so it answers at once. */
-  function prFinder(list) {
+  function prFinder(list, byVerdict = false) {
     const cards = new Map(list.values.map((pr) => [pr, prItem(pr)]));
+    const filtered = byVerdict && me && list.values.length > 0;
+    const fits = (pr) => !filtered || !wanted || verdictOf(pr, me) === wanted;
     return finder({
       label: "Search title, repository, branch or person",
+      more: filtered ? (update) => verdictChips(list.values, update) : null,
       load: async (typed) => {
-        const found = [...cards].filter(([pr]) => matchesPr(pr, typed)).map(([, card]) => card);
-        const none = typed ? "No match." : "Nothing open here.";
-        return [found.length ? found : message(none), incomplete(list)];
+        const found = [...cards].filter(([pr]) => fits(pr) && matchesPr(pr, typed));
+        const none = typed || (filtered && wanted) ? "No match." : "Nothing open here.";
+        return [found.length ? found.map(([, card]) => card) : message(none), incomplete(list)];
       },
     });
   }
@@ -492,7 +539,7 @@ function start() {
     const list = await getAll(
       `/rest/api/latest/dashboard/pull-requests?state=OPEN&order=NEWEST&role=${mine ? "AUTHOR" : "REVIEWER"}`,
     );
-    return [inboxTop(route), h("main", null, prFinder(list)), tabBar("pr")];
+    return [inboxTop(route), h("main", null, prFinder(list, !mine)), tabBar("pr")];
   }
 
   const commentView = (comment) =>

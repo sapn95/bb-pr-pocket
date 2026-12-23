@@ -178,17 +178,25 @@ export function hitPieces(html) {
 export const foldersFirst = (entries) =>
   [...entries].sort((a, b) => (b.type === "DIRECTORY") - (a.type === "DIRECTORY"));
 
+/** Bitbucket takes a user name in any case, and may answer with another one than its lists hold. */
+export const isUser = (user, me) => !!me && user.name?.toLowerCase() === me.toLowerCase();
+
+/** What this person has said about a pull request, or null for someone who has no part in it. */
+export function verdictOf(pr, me) {
+  const everyone = [...pr.reviewers, ...(pr.participants ?? [])];
+  return everyone.find((person) => isUser(person.user, me))?.status ?? null;
+}
+
 /** The review buttons that make sense for this person right now, the main one last. */
 export function reviewActions(pr, me) {
-  if (pr.state !== "OPEN" || !me || pr.author.user.name === me) return [];
-  const everyone = [...pr.reviewers, ...(pr.participants ?? [])];
-  const mine = everyone.find((person) => person.user.name === me);
+  if (pr.state !== "OPEN" || !me || isUser(pr.author.user, me)) return [];
+  const verdict = verdictOf(pr, me);
   const approve = { label: "Approve", status: "APPROVED", main: true };
-  if (mine?.status === "APPROVED") return [{ label: "Unapprove", status: "UNAPPROVED" }];
-  if (mine?.status === "NEEDS_WORK") {
+  if (verdict === "APPROVED") return [{ label: "Unapprove", status: "UNAPPROVED" }];
+  if (verdict === "NEEDS_WORK") {
     return [{ label: "Remove needs work", status: "UNAPPROVED" }, approve];
   }
-  const asked = pr.reviewers.some((person) => person.user.name === me);
+  const asked = pr.reviewers.some((person) => isUser(person.user, me));
   return asked ? [{ label: "Needs work", status: "NEEDS_WORK" }, approve] : [approve];
 }
 

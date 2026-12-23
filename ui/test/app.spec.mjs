@@ -215,6 +215,44 @@ it("inbox, pull request and diff", async ({ page, server }) => {
   expect(server.seen.filter((s) => !s.startsWith("GET "))).toEqual([]);
 });
 
+it("the inbox shows your own verdict and can filter by it", async ({ page, server }) => {
+  const mine = (id, status) => ({ ...reviewed(status), id, title: `Change ${id}` });
+  server.override["/rest/api/latest/dashboard/pull-requests"] = last([
+    mine(1, "UNAPPROVED"),
+    mine(2, "NEEDS_WORK"),
+    mine(3, "APPROVED"),
+    mine(4, "UNAPPROVED"),
+  ]);
+  server.override[`${repo}/pull-requests/4`] = mine(4, "UNAPPROVED");
+  await server.open();
+  const cards = page.locator("a.item");
+  const chip = (name) => page.getByRole("button", { name });
+  await expect(cards).toHaveCount(4);
+  await expect(cards.filter({ hasText: "Change 1" })).toContainText("Not reviewed yet");
+  await expect(cards.filter({ hasText: "Change 2" })).toContainText("You: needs work");
+  await expect(cards.filter({ hasText: "Change 3" })).toContainText("You approved");
+  await chip("Approved 1").click();
+  await expect(page.locator("a.item .title")).toHaveText(["Change 3"]);
+  await chip("Needs work 1").click();
+  await expect(page.locator("a.item .title")).toHaveText(["Change 2"]);
+  await chip("Not reviewed 2").click();
+  await expect(page.locator("a.item .title")).toHaveText(["Change 1", "Change 4"]);
+  await page.getByLabel("Search title").fill("change 4");
+  await expect(cards).toHaveCount(1);
+
+  // The choice is still there on the way back.
+  await cards.click();
+  await expect(page.getByRole("button", { name: "Needs work" })).toBeVisible();
+  await page.goBack({ waitUntil: "commit" });
+  await expect(chip("Not reviewed 2")).toHaveAttribute("aria-pressed", "true");
+  await expect(cards).toHaveCount(2);
+
+  // Your own pull requests have no verdict of yours.
+  await page.getByRole("link", { name: "Mine" }).click();
+  await expect(page.getByRole("link", { name: "Mine" })).toHaveAttribute("aria-current", "page");
+  await expect(chip("Approved 1")).toHaveCount(0);
+});
+
 it("approve and take it back", async ({ page, server }) => {
   server.override[base] = reviewed("UNAPPROVED");
   await server.open("#/pr/EX/demo/7");
