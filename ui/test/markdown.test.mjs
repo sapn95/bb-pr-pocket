@@ -101,3 +101,22 @@ test("images are named and never loaded, HTML only leaves its text", () => {
   assert.deepEqual(render("a <b>x</b>"), [p("a ", "x")]);
   assert.deepEqual(render("[x](javascript:alert(1))"), [p("x")]);
 });
+
+test("a file, a commit or anything else the app has no page for opens in the browser", () => {
+  const repo = `${server}/projects/EX/repos/demo`;
+  for (const page of ["", "/", "/browse", "/branches"]) {
+    assert.equal(linkTarget(`${repo}${page}`, server), "#/repo/EX/demo/branches");
+  }
+  for (const page of ["/overview", "/diff#a.txt", "/commits", "?commentId=1"]) {
+    assert.equal(linkTarget(`${repo}/pull-requests/7${page}`, server), "#/pr/EX/demo/7");
+  }
+  for (const page of [
+    "/browse/README.md",
+    "/commits/abc",
+    "/pull-requests",
+    "/pull-requests/7/commits/abc",
+    "/compare/diff",
+  ]) {
+    assert.match(linkTarget(`${repo}${page}`, server), /^pocket:\/\/open/, page);
+  }
+});

@@ -37,6 +37,26 @@ export function parseRoute(hash) {
   return home;
 }
 
+const scopeOf = (route) =>
+  ["pr", "diff", "repo"].includes(route.view)
+    ? `${route.view === "repo" ? "repo" : "pr"} ${route.project}/${route.repo}/${route.id ?? ""}`
+    : JSON.stringify(route);
+
+/**
+ * How many history entries the Back link of `hash` should go back, given the addresses behind it,
+ * oldest first. A file returns to its pull request, everything else to what was open before it.
+ * 0 when there is no such entry.
+ */
+export function stepsBack(hash, trail) {
+  const here = parseRoute(hash);
+  for (let i = trail.length - 1; i >= 0; i--) {
+    const there = parseRoute(trail[i]);
+    const same = scopeOf(there) === scopeOf(here);
+    if (here.view === "diff" ? same && there.view === "pr" : !same) return trail.length - i;
+  }
+  return 0;
+}
+
 export function prHash({ project, repo, id }, path) {
   const base = `#/pr/${encodeURIComponent(project)}/${encodeURIComponent(repo)}/${id}`;
   return path ? `${base}/${encodePath(path)}` : base;
@@ -145,6 +165,9 @@ export function branchOf(branch) {
     Object.entries(branch.metadata ?? {}).find(([key]) => key.endsWith(`:${name}`))?.[1];
   const distance = find("ahead-behind-metadata-provider");
   const builds = find("build-status-metadata");
+  const outgoing = find("outgoing-pull-request-metadata")?.pullRequest;
+  // From a fork, the pull request lives in the repository it goes to.
+  const target = outgoing?.toRef?.repository;
   return {
     name: branch.displayId,
     ref: branch.id,
@@ -152,14 +175,15 @@ export function branchOf(branch) {
     time: find("latest-commit-metadata")?.committerTimestamp ?? null,
     distance: distance ? `${distance.ahead} ahead, ${distance.behind} behind` : null,
     build: builds ? buildState(builds) : "none",
-    pr: find("outgoing-pull-request-metadata")?.pullRequest?.id ?? null,
+    pr: outgoing?.id ?? null,
+    ...(target?.project && { prRepo: { project: target.project.key, repo: target.slug } }),
   };
 }
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 export const unescape = (text) =>
   text.replace(/&(?:#x([\da-f]+)|#(\d+)|(\w+));/gi, (all, hex, dec, name) => {
-    if (name) return ENTITIES[name] ?? all;
+    if (name) return Object.hasOwn(ENTITIES, name) ? ENTITIES[name] : all;
     const code = parseInt(hex ?? dec, hex ? 16 : 10);
     return code <= 0x10ffff ? String.fromCodePoint(code) : all;
   });
@@ -177,6 +201,15 @@ export function hitPieces(html) {
 
 export const foldersFirst = (entries) =>
   [...entries].sort((a, b) => (b.type === "DIRECTORY") - (a.type === "DIRECTORY"));
+
+/** The name in the `X-AUSERNAME` header, which may come URL-encoded. */
+export function userName(header) {
+  try {
+    return header && decodeURIComponent(header);
+  } catch {
+    return header;
+  }
+}
 
 /** Bitbucket takes a user name in any case, and may answer with another one than its lists hold. */
 export const isUser = (user, me) => !!me && user.name?.toLowerCase() === me.toLowerCase();
