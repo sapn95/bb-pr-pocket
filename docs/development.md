@@ -47,20 +47,22 @@ more.
 
 ```sh
 cd ui
-npm run demo
+npm run build
+DEMO_PASSWORD=choose-something-long npm run demo
 ```
 
-Then open <http://localhost:8080>. The sign-in page names the user and the
-password. The apps only take an https address, so put a proxy in front to use
+Then open <http://localhost:8080> and sign in as `demo` with that password. The
+interface runs right there in the browser. Never commit the password of a demo
+that others can reach. The apps only take an https address, so put a proxy in front to use
 the demo from a phone, and start it with `PUBLIC_HTTPS=1`.
 
 The server keeps nothing. What someone approves or merges is in that person's
-own cookie and gone after a day. The tests in `ui/test/demo.spec.mjs` run the
+own signed cookie and gone after a day. A new password ends all sessions. The tests in `ui/test/demo.spec.mjs` run the
 interface against it.
 
 A tag such as `demo-v1.0.0` builds `ui/demo/Dockerfile` and pushes it as
 `ghcr.io/sapn95/bb-pr-pocket-demo:1.0.0`. The image speaks http on port 8080 and
-expects a proxy with https in front.
+expects a proxy with https in front and `DEMO_PASSWORD` in its environment.
 
 ## Android
 

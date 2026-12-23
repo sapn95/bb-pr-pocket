@@ -1,12 +1,14 @@
 // A small stand-in for Bitbucket Data Center with invented data, so that anyone can try the app.
 // It answers what the app asks for and nothing more. It takes a web Request and returns a
-// Response, so it runs in Node.js and in other runtimes alike.
+// Response.
 //
-// It keeps nothing. What a visitor approves or merges lives in the visitor's own cookie.
+// It keeps nothing. What a visitor approves or merges lives in the visitor's own cookie, which
+// is signed with the password: nobody gets in with a cookie they wrote themselves, a new password
+// ends every session, and so does a day.
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { DEMO, PULL_REQUESTS, REPOS, USERS } from "./data.mjs";
 import { hunks } from "./diff.mjs";
 
-export const PASSWORD = "pocket-demo";
 const COOKIE = "pocket-demo";
 const DAY_SECONDS = 86400;
 const MAX_BODY = 4096;
@@ -15,6 +17,9 @@ const VERDICTS = { A: "APPROVED", N: "NEEDS_WORK", U: "UNAPPROVED" };
 const MINUTE_MS = 60000;
 const COMMON = {
   "Cache-Control": "no-store",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "Permissions-Policy": "camera=(), geolocation=(), microphone=()",
   "Referrer-Policy": "same-origin",
   "X-Content-Type-Options": "nosniff",
   "X-Robots-Tag": "noindex",
@@ -28,14 +33,24 @@ class Refused extends Error {
 }
 const missing = (what) => new Refused(404, `${what} does not exist.`);
 
-/** `A42.M23` means: 42 approved, 23 merged. Anything unknown is left out. */
-function readState(cookies) {
-  const found = new RegExp(`(?:^|;\\s*)${COOKIE}=in((?:\\.[ANUM]\\d{1,4}){0,50})(?:;|$)`).exec(
-    cookies ?? "",
-  );
-  if (!found) return null;
-  const state = { verdicts: new Map(), merged: new Set() };
-  for (const [, kind, id] of found[1].matchAll(/\.([ANUM])(\d+)/g)) {
+const digest = (key, text) => createHmac("sha256", key).update(text).digest();
+/** Takes the same time whether the first or the last character differs. */
+const isSame = (a, b) => timingSafeEqual(digest("compare", a), digest("compare", b));
+const signatureOf = (value, password) => digest(password, value).toString("base64url");
+
+/** A browser takes a cookie with this prefix only over https, and only from this very host. */
+const cookieName = (secure) => (secure ? `__Host-${COOKIE}` : COOKIE);
+
+/** `in1766500000.A42.M23~signature`: since when, 42 approved, 23 merged. Unknown ones are left out. */
+function readState(cookies, { password, secure, now }) {
+  const found = new RegExp(
+    `(?:^|;\\s*)${cookieName(secure)}=(in(\\d{10})((?:\\.[ANUM]\\d{1,4}){0,50}))~([\\w-]{43})(?:;|$)`,
+  ).exec(cookies ?? "");
+  if (!found || !isSame(found[4], signatureOf(found[1], password))) return null;
+  const since = Number(found[2]);
+  if (now / 1000 - since > DAY_SECONDS) return null;
+  const state = { since, verdicts: new Map(), merged: new Set() };
+  for (const [, kind, id] of found[3].matchAll(/\.([ANUM])(\d+)/g)) {
     const pr = PULL_REQUESTS.find((candidate) => candidate.id === Number(id));
     if (pr && kind === "M") state.merged.add(pr.id);
     else if (pr) state.verdicts.set(pr.id, VERDICTS[kind]);
@@ -43,13 +58,14 @@ function readState(cookies) {
   return state;
 }
 
-function cookieOf(state, secure) {
+function cookieOf(state, { secure, password }) {
   const letter = (status) => Object.keys(VERDICTS).find((key) => VERDICTS[key] === status);
   const parts = [
     ...[...state.verdicts].map(([id, status]) => `.${letter(status)}${id}`),
     ...[...state.merged].map((id) => `.M${id}`),
   ];
-  return `${COOKIE}=in${parts.join("")}; Path=/; Max-Age=${DAY_SECONDS}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
+  const value = `in${state.since}${parts.join("")}`;
+  return `${cookieName(secure)}=${value}~${signatureOf(value, password)}; Path=/; Max-Age=${DAY_SECONDS}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
 }
 
 const repositoryOf = ({ slug, name, project }) => ({ slug, name, project });
@@ -256,7 +272,9 @@ function searchCode(here, { query, limits }) {
       hits.push({ file, repository: repositoryOf(repo), hitContexts: [contexts] });
     }
   }
-  const query_ = new URLSearchParams({ limit: String(limits?.primary ?? 25) });
+  const query_ = new URLSearchParams({
+    limit: String(Number.isInteger(limits?.primary) ? limits.primary : 25),
+  });
   return { code: paged(hits, query_) };
 }
 
@@ -388,6 +406,9 @@ async function restAnswer(here, path, request, query) {
   throw missing("This address");
 }
 
+const HERE = "/dashboard?pocket";
+const LOGIN_HERE = "/login?here";
+
 const PAGE = (title, content) => `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -408,12 +429,12 @@ nothing to do with Atlassian. All people, repositories and pull requests are inv
 </html>
 `;
 
-const loginPage = (wrong) =>
+/** From the first page, signing in leads to the interface in the browser, else to the app's page. */
+const loginPage = (wrong, here) =>
   PAGE(
     "Demo sign-in",
     `${wrong ? '<p role="alert">That is not the demo user or its password.</p>' : ""}
-<p>User <b>${DEMO.name}</b>, password <b>${PASSWORD}</b>. Do not type a password of your own.</p>
-<form method="post" action="/login">
+<form method="post" action="${here ? LOGIN_HERE : "/login"}">
 <label>User <input name="j_username" autocapitalize="none" autocorrect="off" autocomplete="off" required></label>
 <label>Password <input name="j_password" type="password" autocomplete="off" required></label>
 <button>Sign in</button>
@@ -421,9 +442,15 @@ const loginPage = (wrong) =>
   );
 const homePage = PAGE(
   "Signed in",
-  `<p>Now open this server in the app. What you approve or merge there is only for you and is
-forgotten after a day. <a href="/login">Sign in again</a> to start over.</p>`,
+  `<p>Now open this server in the app, or <a href="${HERE}">use it here in the browser</a>. What you
+approve or merge is only for you and is forgotten after a day. <a href="/login">Sign in again</a> to
+start over.</p>`,
 );
+// Like the page that the Android app makes for itself.
+const INTERFACE = `<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body>
+<script src="?pocket.js"></script></body></html>`;
+const INTERFACE_POLICY =
+  "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 const html = (status, body, headers) =>
   new Response(body, {
@@ -446,30 +473,44 @@ const json = (status, body, headers) =>
   });
 const problem = ({ status, message }, headers) => json(status, { errors: [{ message }] }, headers);
 
-async function login(request, secure) {
-  if (request.method !== "POST") return html(200, loginPage(false));
+async function login(request, here, options) {
+  if (request.method !== "POST") return html(200, loginPage(false, here));
   const form = new URLSearchParams(await bodyOf(request));
   const isDemo = form.get("j_username")?.trim().toLowerCase() === DEMO.name;
-  if (!isDemo || form.get("j_password") !== PASSWORD) return html(401, loginPage(true));
-  const fresh = cookieOf({ verdicts: new Map(), merged: new Set() }, secure);
-  // Always the same place, so that nobody can send visitors elsewhere with a link to this page.
-  return redirect("/dashboard", { "Set-Cookie": fresh });
+  const isRight = isSame(form.get("j_password") ?? "", options.password);
+  if (!isDemo || !isRight) return html(401, loginPage(true, here));
+  const since = Math.floor(options.now / 1000);
+  const fresh = cookieOf({ since, verdicts: new Map(), merged: new Set() }, options);
+  // One of two fixed places, so that nobody can send visitors elsewhere with a link to this page.
+  return redirect(here ? HERE : "/dashboard", { "Set-Cookie": fresh });
 }
 
-/** `secure` says whether visitors come over https, which a server behind a proxy cannot see. */
-export async function handle(request, { secure = true, now = Date.now() } = {}) {
+/**
+ * `password` is the one of the demo user. `secure` says whether visitors come over https, which a
+ * server behind a proxy cannot see. `script` is the interface of the app, for visitors without it.
+ */
+export async function handle(request, { password, secure = true, now = Date.now(), script }) {
+  const options = { password, secure, now };
   const url = new URL(request.url);
-  const state = readState(request.headers.get("Cookie"));
+  const state = readState(request.headers.get("Cookie"), options);
   const path = url.pathname;
   try {
     if (path === "/healthz") return json(200, { status: "ok" });
-    if (path === "/login") return await login(request, secure);
+    if (path === "/login") return await login(request, url.search === "?here", options);
     if (!path.startsWith("/rest/")) {
       if (path !== "/" && path !== "/dashboard") return html(404, PAGE("Not found", ""));
-      return state ? html(200, homePage) : redirect("/login");
+      if (path === "/") return redirect(state ? HERE : LOGIN_HERE);
+      if (!state) return redirect("/login");
+      if (url.search === "?pocket.js" && script) {
+        return new Response(script, { headers: { ...COMMON, "Content-Type": "text/javascript" } });
+      }
+      if (url.search === "?pocket" && script) {
+        return html(200, INTERFACE, { "Content-Security-Policy": INTERFACE_POLICY });
+      }
+      return html(200, homePage);
     }
     if (!state) return problem(new Refused(401, "You are not signed in."));
-    const before = cookieOf(state, secure);
+    const before = cookieOf(state, options);
     let parts;
     try {
       parts = decodeURIComponent(path);
@@ -477,7 +518,7 @@ export async function handle(request, { secure = true, now = Date.now() } = {}) 
       throw new Refused(400, "This address is broken.");
     }
     const body = await restAnswer(world(state, now), parts, request, url.searchParams);
-    const after = cookieOf(state, secure);
+    const after = cookieOf(state, options);
     return json(200, body, {
       "X-AUSERNAME": DEMO.name,
       ...(after !== before && { "Set-Cookie": after }),
