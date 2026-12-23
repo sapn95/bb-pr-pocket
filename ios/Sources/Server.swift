@@ -4,7 +4,7 @@ import Foundation
 struct Server: Equatable {
     /// Where Bitbucket's own pages start. Whatever comes before is its context path.
     private static let pages: Set = [
-        "projects", "users", "repos", "dashboard", "login", "plugins", "admin", "account", "profile", "scm", "rest",
+        "projects", "users", "repos", "dashboard", "login", "plugins", "admin", "account", "profile", "rest",
     ]
 
     let base: String
@@ -21,8 +21,11 @@ struct Server: Equatable {
               parts.user == nil, (1...65535).contains(parts.port ?? 443)
         else { return nil }
         let port = parts.port.flatMap { $0 == 443 ? nil : ":\($0)" } ?? ""
-        let context = parts.percentEncodedPath.split(separator: "/")
-            .prefix { !Self.pages.contains($0.lowercased()) }
+        let path = parts.percentEncodedPath.split(separator: "/")
+        // Some servers live under /scm themselves. Only the address for git clone has it as a route.
+        let isClone = path.last?.hasSuffix(".git") == true
+        let context = path
+            .prefix { !Self.pages.contains($0.lowercased()) && !(isClone && $0 == "scm") }
             .map { "/" + $0 }
             .joined()
         origin = "https://\(host)\(port)"

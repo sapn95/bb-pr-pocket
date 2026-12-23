@@ -5,7 +5,7 @@ import java.net.URI
 /** First segments of Bitbucket's own paths. What comes before one of them is the context path. */
 private val ROUTES = setOf(
     "projects", "users", "repos", "dashboard", "login", "plugins",
-    "admin", "account", "profile", "scm", "rest",
+    "admin", "account", "profile", "rest",
 )
 
 /** Turns what someone types or pastes into `https://host[:port][/context]`, or null. */
@@ -15,9 +15,11 @@ fun parseServer(typed: String): String? {
     if (uri?.scheme?.lowercase() != "https" || uri.host == null || uri.userInfo != null) return null
     if (uri.port != -1 && uri.port !in 1..65535) return null
     val port = if (uri.port == -1 || uri.port == 443) "" else ":${uri.port}"
-    val context = uri.rawPath.orEmpty().split('/')
-        .filter { it.isNotEmpty() }
-        .takeWhile { it.lowercase() !in ROUTES }
+    val path = uri.rawPath.orEmpty().split('/').filter { it.isNotEmpty() }
+    // Some servers live under /scm themselves. Only the address for git clone has it as a route.
+    val isClone = path.lastOrNull().orEmpty().endsWith(".git")
+    val context = path
+        .takeWhile { it.lowercase() !in ROUTES && !(isClone && it == "scm") }
         .joinToString("") { "/$it" }
     return "https://${uri.host.lowercase()}$port$context"
 }

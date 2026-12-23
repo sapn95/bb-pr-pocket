@@ -257,7 +257,11 @@ final class BrowserController: UIViewController, WKNavigationDelegate, WKUIDeleg
         let error = error as NSError
         // Replaced by another navigation, or refused above (WebKit's "frame load interrupted").
         if error.code == NSURLErrorCancelled || (error.domain == "WebKitErrorDomain" && error.code == 102) { return }
-        fail(Failure(title: "The page did not load", message: error.localizedDescription))
+        fail(Failure(
+            title: "The page did not load",
+            message: error.localizedDescription,
+            canStay: web?.backForwardList.currentItem != nil
+        ))
     }
 
     /// iOS ends the process of a page when memory runs low, and leaves the page blank.

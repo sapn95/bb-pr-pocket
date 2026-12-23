@@ -25,6 +25,9 @@ class ServerTest {
         for (server in listOf("https://example.com", "https://example.com/bitbucket", "https://example.com/git/bitbucket")) {
             pages.forEach { assertEquals(it, server, parseServer("$server/$it")) }
         }
+        for (own in listOf("", "/dashboard", "/projects/EX")) {
+            assertEquals("https://example.com/scm", parseServer("https://example.com/scm$own"))
+        }
         // Only a whole segment counts.
         assertEquals("https://example.com/projects-git", parseServer("https://example.com/projects-git/"))
     }

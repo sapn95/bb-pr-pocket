@@ -28,9 +28,13 @@ final class ServerTests: XCTestCase {
             "https://example.com/bitbucket/users/ann": "https://example.com/bitbucket",
             "https://example.com/git/bitbucket/plugins/servlet/x": "https://example.com/git/bitbucket",
             "https://example.com/git/bitbucket/": "https://example.com/git/bitbucket",
+            "https://example.com/bitbucket/scm/k/r.git": "https://example.com/bitbucket",
+            "https://example.com/scm": "https://example.com/scm",
+            "https://example.com/scm/dashboard": "https://example.com/scm",
+            "https://example.com/scm/projects/K": "https://example.com/scm",
         ]
         for (typed, base) in cases { XCTAssertEqual(Server(typed)?.base, base, typed) }
-        for page in ["repos", "dashboard", "admin", "account", "profile", "scm", "rest"] {
+        for page in ["repos", "dashboard", "admin", "account", "profile", "rest"] {
             XCTAssertEqual(Server("example.com/bitbucket/\(page)/x")?.base, "https://example.com/bitbucket", page)
         }
     }
