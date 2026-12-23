@@ -34,6 +34,25 @@ and tests the interface against a stand-in server in Chromium and WebKit, the
 engines behind the two WebViews. Both apps need `ui/dist/pocket.js`, so run it
 or `npm run build` first.
 
+## Demo server
+
+`ui/demo/` holds a small stand-in for Bitbucket with invented people,
+repositories and pull requests. It answers what the app asks for and nothing
+more.
+
+```sh
+cd ui
+npm run demo
+```
+
+Then open <http://localhost:8080>. The sign-in page names the user and the
+password. The apps only take an https address, so put a proxy in front to use
+the demo from a phone, and start it with `PUBLIC_HTTPS=1`.
+
+The server keeps nothing. What someone approves or merges is in that person's
+own cookie and gone after a day. The tests in `ui/test/demo.spec.mjs` run the
+interface against it.
+
 ## Android
 
 You need a JDK 21 and the Android SDK.
