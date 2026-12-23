@@ -1,16 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PULL_REQUESTS, REPOS } from "../demo/data.mjs";
-import { handle, PASSWORD } from "../demo/demo.mjs";
+import { handle } from "../demo/demo.mjs";
 import { hunks } from "../demo/diff.mjs";
-import { demoServer } from "../demo/serve.mjs";
+import { demoServer, guard, scriptFrom } from "../demo/serve.mjs";
 
+const PASSWORD = "only-for-this-test";
+const FORM = `j_username=demo&j_password=${PASSWORD}`;
 const API = "/rest/api/latest";
 const CHECKOUT = `${API}/projects/SHOP/repos/checkout-api`;
 const STORE = `${API}/projects/SHOP/repos/storefront`;
 
-/** Someone with a cookie jar. */
-function visitor(cookie = "pocket-demo=in") {
+const signedIn = await handle(
+  new Request("https://demo.invalid/login", { method: "POST", body: FORM }),
+  { password: PASSWORD },
+);
+const SESSION = signedIn.headers.get("Set-Cookie").split(";")[0];
+
+/** Someone with a cookie jar, signed in unless told otherwise. */
+function visitor(cookie = SESSION, options = {}) {
   const jar = { cookie };
   const send = async (path, method = "GET", body) => {
     const response = await handle(
@@ -19,6 +27,7 @@ function visitor(cookie = "pocket-demo=in") {
         headers: jar.cookie ? { Cookie: jar.cookie } : {},
         body: body && (typeof body === "string" ? body : JSON.stringify(body)),
       }),
+      { password: PASSWORD, ...options },
     );
     const set = response.headers.get("Set-Cookie");
     if (set) jar.cookie = set.split(";")[0];
@@ -45,9 +54,67 @@ test("signing in needs the demo password and always ends on the dashboard", asyn
 });
 
 test("a broken cookie signs nobody in, and unknown entries do nothing", async () => {
-  assert.equal((await visitor("pocket-demo=<b>").send("/dashboard")).status, 302);
-  const { get } = visitor("a=b; pocket-demo=in.A9999.A57");
-  assert.equal((await get(`${CHECKOUT}/pull-requests/57`)).reviewers[0].status, "APPROVED");
+  assert.equal((await visitor("__Host-pocket-demo=<b>").send("/dashboard")).status, 302);
+  const { get } = visitor(`a=b; ${SESSION}`);
+  assert.equal((await get(`${CHECKOUT}/pull-requests/57`)).reviewers[0].status, "UNAPPROVED");
+});
+
+test("a cookie counts only as this server signed it, and only for this password", async () => {
+  const signature = SESSION.split("~")[1];
+  const [value] = SESSION.split("~");
+  const forged = [value, `${value}~${"A".repeat(43)}`, `${value}.A57~${signature}`];
+  for (const cookie of forged) {
+    assert.equal((await visitor(cookie).send(`${API}/repos`)).status, 401, cookie);
+  }
+  assert.equal((await visitor(SESSION).send(`${API}/repos`)).status, 200);
+  const later = visitor(SESSION, { password: "another-password" });
+  assert.equal((await later.send(`${API}/repos`)).status, 401);
+});
+
+test("a session ends after a day, whatever the browser keeps", async () => {
+  const after = (hours) => visitor(SESSION, { now: Date.now() + hours * 3600000 });
+  assert.equal((await after(23).send(`${API}/repos`)).status, 200);
+  assert.equal((await after(25).send(`${API}/repos`)).status, 401);
+});
+
+test("wrong passwords are counted per address, and forgotten again", () => {
+  const { isBlocked, fail } = guard();
+  for (let i = 0; i < 10; i++) {
+    assert.equal(isBlocked("one", 0), false);
+    fail("one", 0);
+  }
+  assert.equal(isBlocked("one", 0), true);
+  assert.equal(isBlocked("other", 0), false);
+  assert.equal(isBlocked("one", 16 * 60000), false);
+});
+
+test("no page tells the password", async () => {
+  for (const [cookie, path] of [
+    ["", "/login"],
+    ["", "/login?here"],
+    [SESSION, "/dashboard"],
+  ]) {
+    const { response } = await visitor(cookie).send(path);
+    const text = await response.text();
+    assert.match(text, /demo server/);
+    assert.ok(!text.includes(PASSWORD));
+  }
+});
+
+test("the first page leads to the interface in the browser", async () => {
+  const { send } = visitor("", { script: "the interface" });
+  const to = async (...request) => (await send(...request)).response.headers.get("Location");
+  assert.equal(await to("/dashboard?pocket"), "/login");
+  assert.equal(await to("/dashboard?pocket.js"), "/login");
+  assert.equal(await to("/"), "/login?here");
+  assert.match(await (await send("/login?here")).response.text(), /action="\/login\?here"/);
+  assert.equal(await to("/login?here", "POST", FORM), "/dashboard?pocket");
+  assert.equal(await to("/"), "/dashboard?pocket");
+  const page = (await send("/dashboard?pocket")).response;
+  assert.match(page.headers.get("Content-Security-Policy"), /script-src 'self'/);
+  assert.match(await page.text(), /src="\?pocket\.js"/);
+  assert.equal(await (await send("/dashboard?pocket.js")).response.text(), "the interface");
+  assert.equal(scriptFrom('go("__POCKET_ORIGIN__")'), "go(location.origin)");
 });
 
 test("a verdict is kept for this visitor only", async () => {
@@ -205,7 +272,7 @@ test("a diff keeps the changed lines apart when they are far from each other", (
 });
 
 test("the port answers, and survives a large body and an odd address", async () => {
-  const server = demoServer({ secure: false });
+  const server = demoServer({ password: PASSWORD, secure: false });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   const origin = `http://127.0.0.1:${server.address().port}`;
   try {
@@ -214,9 +281,19 @@ test("the port answers, and survives a large body and an odd address", async () 
     assert.equal((await fetch(`${origin}//example.org/x`)).status, 404);
     const big = { method: "POST", body: "x".repeat(100000) };
     assert.equal((await fetch(`${origin}/login`, big)).status, 413);
-    const body = `j_username=demo&j_password=${PASSWORD}`;
-    const answer = await fetch(`${origin}/login`, { method: "POST", body, redirect: "manual" });
-    assert.doesNotMatch(answer.headers.get("Set-Cookie"), /Secure/);
+    assert.equal(
+      (await fetch(`${origin}/`, { method: "OPTIONS", redirect: "manual" })).status,
+      302,
+    );
+    const answer = await fetch(`${origin}/login`, {
+      method: "POST",
+      body: FORM,
+      redirect: "manual",
+    });
+    assert.doesNotMatch(answer.headers.get("Set-Cookie"), /Secure|__Host/);
+    const guess = () => fetch(`${origin}/login`, { method: "POST", body: "j_password=no" });
+    for (let i = 0; i < 10; i++) assert.equal((await guess()).status, 401);
+    assert.equal((await guess()).status, 429);
   } finally {
     server.closeAllConnections();
     server.close();

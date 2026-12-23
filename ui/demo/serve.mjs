@@ -1,9 +1,16 @@
 // Runs the demo on a port: `npm run demo`, or with PUBLIC_HTTPS=1 behind a proxy that speaks https.
+// DEMO_PASSWORD is the password of the demo user. There is no default, so none can leak from here.
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { handle } from "./demo.mjs";
 
 const MAX_BODY = 4096;
+const MIN_PASSWORD = 12;
+const MAX_CONNECTIONS = 200;
+const MAX_WRONG = 10;
+const WRONG_MS = 15 * 60000;
+const HSTS = { "Strict-Transport-Security": "max-age=31536000" };
 
 async function bodyOf(request) {
   const parts = [];
@@ -17,10 +24,43 @@ async function bodyOf(request) {
   return Buffer.concat(parts);
 }
 
+/** The interface, bundled by `npm run build`. The apps fill in the server, here it is this one. */
+export const scriptFrom = (bundle) => bundle.replace('"__POCKET_ORIGIN__"', "location.origin");
+
+/** Counts wrong passwords per address. Ten are plenty for a person and too few for guessing. */
+export function guard() {
+  const wrong = new Map();
+  return {
+    isBlocked(address, now = Date.now()) {
+      const entry = wrong.get(address);
+      if (entry && now - entry.since > WRONG_MS) wrong.delete(address);
+      return (wrong.get(address)?.count ?? 0) >= MAX_WRONG;
+    },
+    fail(address, now = Date.now()) {
+      // The oldest goes first, so that a flood of addresses cannot fill the memory.
+      if (wrong.size >= 10000) wrong.delete(wrong.keys().next().value);
+      const entry = wrong.get(address) ?? { count: 0, since: now };
+      wrong.set(address, { ...entry, count: entry.count + 1 });
+    },
+  };
+}
+
 export function demoServer(options) {
+  const guesses = guard();
   const server = createServer(async (request, response) => {
     try {
       const { method, url, headers } = request;
+      if (method === "TRACE" || !URL.canParse(url.replace(/^\/+/, "/"), "http://demo.invalid")) {
+        response.writeHead(400);
+        return response.end();
+      }
+      // Cloudflare sets this header itself, and only its tunnel reaches the published server.
+      const address = headers["cf-connecting-ip"] ?? request.socket.remoteAddress;
+      const isGuess = method === "POST" && url.startsWith("/login");
+      if (isGuess && guesses.isBlocked(address)) {
+        response.writeHead(429, { "Content-Type": "text/plain", "Retry-After": "900" });
+        return response.end("Too many wrong passwords. Try again in 15 minutes.");
+      }
       const hasBody = !["GET", "HEAD"].includes(method);
       const answer = await handle(
         new Request(new URL(url.replace(/^\/+/, "/"), "http://demo.invalid"), {
@@ -30,7 +70,11 @@ export function demoServer(options) {
         }),
         options,
       );
-      response.writeHead(answer.status, Object.fromEntries(answer.headers));
+      if (isGuess && answer.status === 401) guesses.fail(address);
+      response.writeHead(answer.status, {
+        ...Object.fromEntries(answer.headers),
+        ...(options.secure && HSTS),
+      });
       response.end(method === "HEAD" ? undefined : Buffer.from(await answer.arrayBuffer()));
     } catch (error) {
       console.error(error);
@@ -38,6 +82,7 @@ export function demoServer(options) {
       response.end();
     }
   });
+  server.maxConnections = MAX_CONNECTIONS;
   server.requestTimeout = 10000;
   server.headersTimeout = 5000;
   return server;
@@ -46,7 +91,15 @@ export function demoServer(options) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 8080);
   const secure = process.env.PUBLIC_HTTPS === "1";
-  const server = demoServer({ secure }).listen(port, () => console.log(`http://localhost:${port}`));
+  const password = process.env.DEMO_PASSWORD ?? "";
+  if (password.length < MIN_PASSWORD) {
+    console.error(`Set DEMO_PASSWORD to at least ${MIN_PASSWORD} characters.`);
+    process.exit(1);
+  }
+  const script = scriptFrom(readFileSync(new URL("../dist/pocket.js", import.meta.url), "utf8"));
+  const server = demoServer({ password, secure, script }).listen(port, () =>
+    console.log(`http://localhost:${port}`),
+  );
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => {
       server.close(() => process.exit(0));

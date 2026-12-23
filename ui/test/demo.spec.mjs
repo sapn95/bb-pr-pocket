@@ -1,14 +1,14 @@
 // The real interface against the demo server, the way a visitor uses it.
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { PASSWORD } from "../demo/demo.mjs";
-import { demoServer } from "../demo/serve.mjs";
+import { demoServer, scriptFrom } from "../demo/serve.mjs";
 
+const PASSWORD = "only-for-this-test";
 const bundle = readFileSync(new URL("../dist/pocket.js", import.meta.url), "utf8");
 
 const it = test.extend({
   origin: async ({ page }, use) => {
-    const server = demoServer({ secure: false });
+    const server = demoServer({ password: PASSWORD, secure: false });
     await new Promise((done) => server.listen(0, "127.0.0.1", done));
     const origin = `http://127.0.0.1:${server.address().port}`;
     await page.addInitScript(bundle.replace('"__POCKET_ORIGIN__"', JSON.stringify(origin)));
@@ -50,4 +50,21 @@ it("diff with a comment, files of a branch and code search", async ({ page, orig
   await page.getByRole("link", { name: "Search", exact: true }).click();
   await page.getByLabel("Search repositories and code").fill("voucher");
   await expect(page.getByText("checkout/total.py")).toBeVisible();
+});
+
+test("works in a plain browser, without the app around it", async ({ page }) => {
+  const script = scriptFrom(bundle);
+  const server = demoServer({ password: PASSWORD, secure: false, script });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const failures = [];
+  page.on("pageerror", (error) => failures.push(error.message));
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.getByLabel("User").fill("demo");
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByText("Follow the dark mode of the device").click();
+  await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+  expect(failures).toEqual([]);
+  server.closeAllConnections();
+  server.close();
 });
