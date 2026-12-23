@@ -18,8 +18,7 @@ concurrency:
 jobs:
   upload:
     name: archive and upload
-    # The SDK decides whether Apple takes the upload. From April 2027 it has to be iOS 27.
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 45
     environment: testflight
     steps:
