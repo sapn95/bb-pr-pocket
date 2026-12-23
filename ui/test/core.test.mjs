@@ -215,6 +215,15 @@ test("review buttons follow what you have already said", () => {
   assert.deepEqual(labels({ state: "MERGED", reviewers: [person("bob", "APPROVED")] }), []);
 });
 
+test("your own verdict, whatever the case of the user name", () => {
+  const pr = (reviewers, participants) => ({ reviewers, participants });
+  const person = (name, status) => ({ user: { name }, status });
+  assert.equal(core.verdictOf(pr([person("Bob", "APPROVED")]), "bob"), "APPROVED");
+  assert.equal(core.verdictOf(pr([], [person("bob", "NEEDS_WORK")]), "BOB"), "NEEDS_WORK");
+  assert.equal(core.verdictOf(pr([person("ann", "APPROVED")]), "bob"), null);
+  assert.equal(core.verdictOf(pr([person(undefined, "APPROVED")]), null), null);
+});
+
 test("what keeps a pull request from being merged", () => {
   assert.deepEqual(core.mergeBlocks({ canMerge: true, vetoes: [] }), []);
   assert.deepEqual(core.mergeBlocks({ canMerge: false }), ["The server does not allow it yet."]);

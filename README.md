@@ -7,6 +7,7 @@ Review pull requests from Bitbucket Data Center on your phone.
 | ![List of pull requests with their build state](docs/images/inbox.png) | ![Description, files, reviewers and the Approve button](docs/images/pull-request.png) | ![Changes in one file](docs/images/diff.png) | ![Recent projects and repositories](docs/images/repositories.png) |
 
 - See what waits for your review, and read the changes.
+- See what you have already said, and show only what you have not reviewed yet.
 - Approve, take it back, or mark a pull request as needing work.
 - Merge, or see what still stands in the way.
 - Look through repositories, branches and files, and search the code.
