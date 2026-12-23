@@ -21,3 +21,7 @@ updates:
     groups:
       gradle:
         patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /ui/demo
+    schedule:
+      interval: weekly
