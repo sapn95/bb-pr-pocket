@@ -46,10 +46,14 @@ grep -q '/commits/stats/' out/server.log
 
 # Two accounts on the same server. The first one is the account from above.
 logins() { grep -c 'GET /login' out/server.log || true; }
+stops() { adb logcat -b events -d | grep -c 'wm_on_stop_called.*pocket' || true; }
 open_account() {
   # Leaving the app writes the cookies down. A hard stop alone would lose the latest ones.
+  before=$(stops)
   adb shell input keyevent KEYCODE_HOME
-  sleep 2
+  for _ in $(seq 30); do [ "$(stops)" -gt "$before" ] && break; sleep 1; done
+  [ "$(stops)" -gt "$before" ]
+  sleep 1
   adb shell am force-stop "$app"
   adb shell "run-as $app sh -c 'cat > shared_prefs/pocket.xml'" <<XML
 <map><string name="current">$1</string><string name="accounts">default&#9;https://10.0.2.2:8443&#9;First
@@ -85,6 +89,8 @@ open_account second
 # It has a session of its own, so it had to sign in.
 [ "$(logins)" -eq 1 ]
 shot 3 7-second-account
+# WebView keeps the second session in a folder of its own.
+adb shell "run-as $app ls app_webview"
 open_account default
 # The first one is still signed in.
 [ "$(logins)" -eq 0 ]
