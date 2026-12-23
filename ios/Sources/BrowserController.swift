@@ -6,6 +6,7 @@ import WebKit
 final class BrowserController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private let accounts = AccountStore()
     private var web: WKWebView?
+    private var hasTidiedUp = false
 
     /// Kept, because WebKit forgets a session without an end date together with its store.
     private var stores: [UUID: WKWebsiteDataStore] = [:]
@@ -13,7 +14,6 @@ final class BrowserController: UIViewController, WKNavigationDelegate, WKUIDeleg
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         guard web == nil, presentedViewController == nil else { return }
-        accounts.removeLeftovers()
         if let account = accounts.current { open(account) } else { showAccounts() }
     }
 
@@ -119,6 +119,13 @@ final class BrowserController: UIViewController, WKNavigationDelegate, WKUIDeleg
               let url = URL(string: address), ["https", "http"].contains(url.scheme)
         else { return }
         UIApplication.shared.open(url)
+    }
+
+    /// Tidying up waits for the first page, so that nothing competes with it at the start.
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
+        guard !hasTidiedUp else { return }
+        hasTidiedUp = true
+        accounts.removeLeftovers()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: any Error) {

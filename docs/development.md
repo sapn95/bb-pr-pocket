@@ -13,7 +13,7 @@ pages are left alone.
 Each account has its own cookies and storage: a WebView profile on Android, a
 `WKWebsiteDataStore` on iOS. The account from before there were several keeps
 the default one. Neither system deletes a store that is in use, so the app
-clears it at once and removes what is left at the next start.
+clears it at once and removes what is left after the next start.
 
 On Android the app answers for the page `<your server>/dashboard?pocket` itself,
 so Bitbucket's own dashboard is not loaded. On iOS it replaces the dashboard.
