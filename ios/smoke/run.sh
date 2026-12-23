@@ -9,7 +9,19 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=127.0.0.1" \
   -addext "subjectAltName=IP:127.0.0.1" -addext "extendedKeyUsage=serverAuth" \
   -keyout out/key.pem -out out/cert.pem 2>/dev/null
 node ../../android/smoke/server.mjs out/key.pem out/cert.pem >> out/server.log 2>&1 &
-trap 'kill %1' EXIT
+# After a failure, what the app was doing says more than a blank picture.
+finish() {
+  code=$?
+  if [ "$code" -ne 0 ]; then
+    pid=$(pgrep -f 'BBPRPocket.app/BBPRPocket' | head -1 || true)
+    [ -z "$pid" ] || sample "$pid" 2 -file out/sample.log >/dev/null 2>&1 || true
+    xcrun simctl spawn "$phone" log show --last 3m \
+      --predicate 'process == "BBPRPocket" OR process CONTAINS "WebKit"' > out/device.log 2>&1 || true
+  fi
+  kill %1
+  exit "$code"
+}
+trap finish EXIT
 
 xcrun simctl bootstatus "$phone" -b
 xcrun simctl keychain "$phone" add-root-cert out/cert.pem
