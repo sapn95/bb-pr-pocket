@@ -4,12 +4,23 @@
     <string name="server_title">Bitbucket server</string>
     <string name="server_hint">https://bitbucket.example.com</string>
     <string name="server_invalid">Enter an https address.</string>
-    <string name="open">Open</string>
+    <string name="name_title">Name (optional)</string>
+    <string name="name_hint">Work, or your mail address</string>
+    <string name="accounts">Accounts</string>
+    <string name="add_account">Add account</string>
+    <string name="edit_account">Edit account</string>
+    <string name="edit">Edit</string>
+    <string name="edit_named">Edit %1$s</string>
+    <string name="save">Save</string>
+    <string name="close">Close</string>
+    <string name="sign_out">Sign out</string>
+    <string name="delete">Delete</string>
+    <string name="delete_named">Delete %1$s?</string>
+    <string name="delete_explained">This signs you out on this phone. Nothing changes on the server.</string>
     <string name="cancel">Cancel</string>
     <string name="privacy">Privacy policy</string>
     <string name="privacy_url" translatable="false">https://github.com/sapn95/bb-pr-pocket/blob/main/PRIVACY.md</string>
     <string name="retry">Try again</string>
-    <string name="change_server">Change server</string>
     <string name="load_failed">The page did not load</string>
     <string name="webview_old">Update Android System WebView, then open the app again.</string>
     <string name="no_browser">No app on this phone opens links.</string>

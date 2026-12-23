@@ -1,31 +1,32 @@
+import SwiftUI
 import UIKit
 import WebKit
 
 /// Opens the server's dashboard and injects the shared UI into it. Everything else is in ui/.
 final class BrowserController: UIViewController, WKNavigationDelegate, WKUIDelegate {
-    private static let key = "server"
-    private let web = WKWebView()
+    private let accounts = AccountStore()
+    private var web: WKWebView?
 
-    override func loadView() { view = web }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        web.navigationDelegate = self
-        web.uiDelegate = self
-        web.allowsBackForwardNavigationGestures = true
-        web.isOpaque = false
-        web.backgroundColor = .systemBackground
-    }
+    /// Kept, because WebKit forgets a session without an end date together with its store.
+    private var stores: [UUID: WKWebsiteDataStore] = [:]
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        guard web.url == nil, presentedViewController == nil else { return }
-        if let server = saved { open(server) } else { askForServer() }
+        guard web == nil, presentedViewController == nil else { return }
+        accounts.removeLeftovers()
+        if let account = accounts.current { open(account) } else { showAccounts() }
+    }
+
+    private func store(of account: Account) -> WKWebsiteDataStore {
+        if let known = stores[account.id] { return known }
+        let store = account.id == Account.first ? .default() : WKWebsiteDataStore(forIdentifier: account.id)
+        stores[account.id] = store
+        return store
     }
 
     /// The way out when a sign-in page leads nowhere: shake the phone.
     override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
-        if motion == .motionShake { askForServer() }
+        if motion == .motionShake { showAccounts() }
     }
 
     /// Sign-in pages may ask for a new window. There is only this one.
@@ -39,64 +40,73 @@ final class BrowserController: UIViewController, WKNavigationDelegate, WKUIDeleg
         return nil
     }
 
-    private var saved: Server? { UserDefaults.standard.string(forKey: Self.key).flatMap(Server.init) }
-
-    private func open(_ server: Server) {
-        guard let file = Bundle.main.url(forResource: "pocket", withExtension: "js"),
+    /// Opens the account in a new web view, so that no page of another one stays within reach.
+    private func open(_ account: Account) {
+        guard let server = Server(account.server),
+              let file = Bundle.main.url(forResource: "pocket", withExtension: "js"),
               let source = try? String(contentsOf: file, encoding: .utf8),
               let quoted = try? String(decoding: JSONEncoder().encode(server.origin), as: UTF8.self)
         else { fatalError("pocket.js is missing from the app") }
-        let content = web.configuration.userContentController
-        content.removeAllUserScripts()
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store(of: account)
         // WebKit runs this on every page. The script itself checks the origin first.
-        content.addUserScript(
+        configuration.userContentController.addUserScript(
             WKUserScript(
                 source: source.replacingOccurrences(of: "\"__POCKET_ORIGIN__\"", with: quoted),
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: true
             )
         )
+        closePage()
+        let web = WKWebView(frame: view.bounds, configuration: configuration)
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.allowsBackForwardNavigationGestures = true
+        web.isOpaque = false
+        web.backgroundColor = .systemBackground
+        view.addSubview(web)
+        self.web = web
         web.load(URLRequest(url: server.dashboard))
     }
 
-    private func askForServer(_ message: String? = nil) {
-        guard presentedViewController == nil else { return }
-        let current = saved
-        let alert = UIAlertController(title: "Bitbucket server", message: message, preferredStyle: .alert)
-        alert.addTextField {
-            $0.placeholder = "https://bitbucket.example.com"
-            $0.text = current?.base
-            $0.keyboardType = .URL
-            $0.autocapitalizationType = .none
-            $0.autocorrectionType = .no
-        }
-        if current != nil { alert.addAction(UIAlertAction(title: "Cancel", style: .cancel)) }
-        alert.addAction(UIAlertAction(title: "Open", style: .default) { [weak self, weak alert] _ in
-            guard let self else { return }
-            guard let server = Server(alert?.textFields?.first?.text ?? "") else {
-                return self.askForServer("Enter an https address.")
-            }
-            Task {
-                if server != current { await self.forgetSession() }
-                UserDefaults.standard.set(server.base, forKey: Self.key)
-                self.open(server)
-            }
-        })
-        present(alert, animated: true)
+    private func closePage() {
+        web?.navigationDelegate = nil
+        web?.stopLoading()
+        web?.removeFromSuperview()
+        web = nil
     }
 
-    private func forgetSession() async {
-        await web.configuration.websiteDataStore.removeData(
+    private func showAccounts() {
+        guard presentedViewController == nil else { return }
+        let list = AccountsView(
+            accounts: accounts,
+            open: { [weak self] account in
+                guard let self else { return }
+                accounts.choose(account)
+                // Only then, because a failure is not shown while the sheet is still there.
+                dismiss(animated: true) { self.open(account) }
+            },
+            forget: { [weak self] account in await self?.forget(account) }
+        )
+        present(UIHostingController(rootView: list), animated: true)
+    }
+
+    /// Ends the session of this account on the phone, including that of a sign-in service.
+    private func forget(_ account: Account) async {
+        if account.id == accounts.current?.id { closePage() }
+        await store(of: account).removeData(
             ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
             modifiedSince: .distantPast
         )
+        stores[account.id] = nil
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         let isMain = action.targetFrame?.isMainFrame ?? true
         let scheme = action.request.url?.scheme
         if isMain, scheme == "pocket", let url = action.request.url {
-            if url.host == "server" { askForServer() }
+            if url.host == "accounts" { showAccounts() }
             if url.host == "open", action.navigationType == .linkActivated { openOutside(url) }
         }
         // Sign-in pages use about:blank and the like inside frames.
@@ -121,9 +131,9 @@ final class BrowserController: UIViewController, WKNavigationDelegate, WKUIDeleg
             message: error.localizedDescription,
             preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: "Change server", style: .default) { [weak self] _ in self?.askForServer() })
+        alert.addAction(UIAlertAction(title: "Accounts", style: .default) { [weak self] _ in self?.showAccounts() })
         alert.addAction(UIAlertAction(title: "Try again", style: .default) { [weak self] _ in
-            if let self, let server = self.saved { self.open(server) }
+            if let self, let account = accounts.current { open(account) }
         })
         present(alert, animated: true)
     }
