@@ -405,6 +405,14 @@ it("a page that is not the dashboard is left alone", async ({ page, server }) =>
   }
 });
 
+it("the accounts are one tap away on the main pages", async ({ page, server }) => {
+  for (const hash of ["#/review", "#/repos", "#/search"]) {
+    await server.open(hash);
+    const link = page.getByRole("banner").getByRole("link", { name: "Accounts" });
+    await expect(link).toHaveAttribute("href", "pocket://accounts");
+  }
+});
+
 for (const scheme of ["dark", "light"]) {
   it(`${scheme} mode follows the phone`, async ({ page, server }) => {
     await page.emulateMedia({ colorScheme: scheme });
@@ -427,7 +435,7 @@ for (const [name, status] of [
     await page.waitForURL(`${server.origin}/login?next=/dashboard`);
     await server.open();
     await expect(page.getByText("Signing in did not work.")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Change server" })).toBeVisible();
+    await expect(page.getByRole("alert").getByRole("link", { name: "Accounts" })).toBeVisible();
   });
 }
 

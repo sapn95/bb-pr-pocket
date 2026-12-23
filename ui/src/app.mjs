@@ -49,6 +49,8 @@ function start() {
   const SLOW_MS = 5000;
   const FRESH_MS = 60000;
   const RECONNECT_MS = 5000;
+  // The app around this page answers here with its own list of accounts.
+  const ACCOUNTS = "pocket://accounts";
   // The Android app serves an empty page of its own here. Elsewhere this is Bitbucket's page.
   const ownPage = location.search === "?pocket";
   const CSS = `
@@ -295,6 +297,7 @@ function start() {
     repo: "M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
     find: "M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0M20 20l-4-4",
     back: "M15 5l-7 7 7 7",
+    person: "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 8 0 0 1 16 0",
     reload: "M20 11a8 8 0 1 0-2 6M20 5v6h-6",
   };
   function icon(name) {
@@ -350,9 +353,7 @@ function start() {
       signedOut
         ? h("a", { class: "btn", href: `${context}/login?next=/dashboard` }, "Sign in")
         : null,
-      signedOut || error.status === 0
-        ? h("a", { class: "btn", href: "pocket://server" }, "Change server")
-        : null,
+      signedOut || error.status === 0 ? h("a", { class: "btn", href: ACCOUNTS }, "Accounts") : null,
     );
   }
   const age = (time) => (time ? span(ago(time, Date.now())) : null);
@@ -394,6 +395,9 @@ function start() {
         back ? h("a", { class: "icon", href: back, "aria-label": "Back" }, icon("back")) : null,
         h("div", null, h("h1", null, title), sub ? h("div", { class: "dim mono ref" }, sub) : null),
         h("button", { class: "icon", onclick: reload, "aria-label": "Reload" }, icon("reload")),
+        back
+          ? null
+          : h("a", { class: "icon", href: ACCOUNTS, "aria-label": "Accounts" }, icon("person")),
       ),
       tabs
         ? h(

@@ -11,6 +11,7 @@ Review pull requests from Bitbucket Data Center on your phone.
 - Approve, take it back, or mark a pull request as needing work.
 - Merge, or see what still stands in the way.
 - Look through repositories, branches and files, and search the code.
+- Keep several accounts and change between them with a tap.
 - Light and dark mode follow the phone.
 
 You cannot comment yet. Bitbucket Cloud (bitbucket.org) does not work.
@@ -40,12 +41,19 @@ There is no download for the iPhone yet. If you have a Mac with Xcode, you can
 2. Sign in the way you always do, single sign-on included.
 3. Your pull requests appear.
 
+## Several accounts
+
+Tap the person at the top right. There you add an account, switch to another
+one, change its name or server, sign out or delete it. Each account has a
+sign-in of its own, so two accounts on the same server work too. On Android this
+needs a current Android System WebView. An old one signs you out when you switch.
+
 ## If something does not work
 
 | What you see | What to do |
 | --- | --- |
 | No connection to the server | Check the network. Does your company need a VPN? The app tries again by itself. |
-| The sign-in page leads nowhere | Go back on Android, or shake the iPhone, to enter another address. |
+| The sign-in page leads nowhere | Go back on Android, or shake the iPhone. The accounts open, and there you can change the address. |
 | A passkey or security key does not work | Choose another way to sign in. They often do not work inside an app. |
 | Your company refuses the sign-in | Some companies only allow managed phones or their own apps. The app cannot change that. |
 | The phone does not trust the certificate | Ask your IT department. The server needs https with a certificate your phone knows. |

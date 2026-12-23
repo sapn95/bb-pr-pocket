@@ -22,7 +22,7 @@ createServer({ key, cert }, (request, response) => {
   console.log(request.method, request.url);
   const signedIn = request.headers.cookie?.includes("session=1");
   if (pathname === "/login") {
-    response.writeHead(302, { "Set-Cookie": "session=1; Secure; HttpOnly", Location: "/dashboard" });
+    response.writeHead(302, { "Set-Cookie": "session=1; Secure; HttpOnly; Max-Age=3600", Location: "/dashboard" });
     return response.end();
   }
   if (pathname.startsWith("/rest/") && !signedIn) {

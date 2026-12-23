@@ -7,8 +7,13 @@ in a WebView. The interface then calls the REST API with that session. Sign-in
 pages are left alone.
 
 - `ui/` holds the whole interface. Both apps run the same script.
-- `android/` and `ios/` hold the WebView, the question for the server address
-  and the error dialogs.
+- `android/` and `ios/` hold the WebView, the accounts and the error dialogs. The
+  interface opens the accounts with a link to `pocket://accounts`.
+
+Each account has its own cookies and storage: a WebView profile on Android, a
+`WKWebsiteDataStore` on iOS. The account from before there were several keeps
+the default one. Neither system deletes a store that is in use, so the app
+clears it at once and removes what is left at the next start.
 
 On Android the app answers for the page `<your server>/dashboard?pocket` itself,
 so Bitbucket's own dashboard is not loaded. On iOS it replaces the dashboard.

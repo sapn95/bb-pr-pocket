@@ -1,7 +1,7 @@
 # Privacy Policy
 
 This policy covers the app BB PR Pocket for Android and iOS, published by
-sapn95. Last updated: 22 December 2026.
+sapn95. Last updated: 23 December 2026.
 
 ## In short
 
@@ -10,7 +10,8 @@ account with us, no analytics, no advertising and no crash reporting service.
 
 ## What the app handles
 
-- **The server address you type.** It is kept on your device.
+- **Your accounts.** The server address and the name you give an account are kept
+  on your device.
 - **Your sign-in.** You sign in on the pages of your own Bitbucket server, or of
   the sign-in service it sends you to. The app does not read or store your
   password itself. The cookies and web storage of that session stay inside the
@@ -37,12 +38,12 @@ Connections made by the app use https.
 
 ## Keeping and deleting
 
-Everything the app keeps is on your device. Choosing another server removes the
-old session. Uninstalling the app removes all of it, and so does clearing the
-app's storage in the Android settings. The Android app is excluded from backups
-and device transfer. On iPhone, your own device backups may include the
-app's data. Data on your Bitbucket server is managed by whoever runs
-that server.
+Everything the app keeps is on your device. Signing out, deleting an account or
+changing its server removes its session. Uninstalling the app removes all of it,
+and so does clearing the app's storage in the Android settings. The Android app
+is excluded from backups and device transfer. On iPhone, your own device backups
+may include the app's data. Data on your Bitbucket server is managed by whoever
+runs that server.
 
 ## Contact
 

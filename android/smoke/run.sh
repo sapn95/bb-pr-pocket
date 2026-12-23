@@ -3,7 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 app=io.github.sapn95.pocket
-node server.mjs out/key.pem out/cert.pem > out/server.log 2>&1 &
+mkdir -p out && : > out/server.log
+node server.mjs out/key.pem out/cert.pem >> out/server.log 2>&1 &
 trap 'kill %1; adb logcat -d > out/logcat.txt' EXIT
 shot() { sleep "$1"; adb exec-out screencap -p > "out/$2.png"; }
 adb shell cmd uimode night yes
@@ -42,4 +43,60 @@ echo "The list was asked for $asked times, Android rebuilt the app $rebuilt time
 [ "$asked" -le $((2 + rebuilt)) ]
 # Build states are only asked for once the list has arrived, so signing in worked.
 grep -q '/commits/stats/' out/server.log
+
+# Two accounts on the same server. The first one is the account from above.
+logins() { grep -c 'GET /login' out/server.log || true; }
+open_account() {
+  adb shell am force-stop "$app"
+  adb shell "run-as $app sh -c 'cat > shared_prefs/pocket.xml'" <<XML
+<map><string name="current">$1</string><string name="accounts">default&#9;https://10.0.2.2:8443&#9;First
+second&#9;https://10.0.2.2:8443&#9;Second</string></map>
+XML
+  : > out/server.log
+  adb shell am start -W -n "$app/.MainActivity"
+  wait_for '/commits/stats/'
+}
+# Taps what carries this text or description.
+tap() {
+  for _ in $(seq 10); do
+    adb exec-out uiautomator dump /dev/tty > out/screen.txt 2>/dev/null || true
+    at=$(python3 - "$1" <<'PY'
+import re, sys
+nodes = re.findall(r"<node [^>]*>", open("out/screen.txt", encoding="utf-8").read())
+for node in nodes:
+    names = re.findall(r'(?:text|content-desc)="([^"]*)"', node)
+    if any(name.split("&#10;")[0].lower() == sys.argv[1].lower() for name in names):
+        a, b, c, d = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node).groups())
+        print((a + c) // 2, (b + d) // 2)
+        break
+PY
+)
+    # shellcheck disable=SC2086 # two numbers
+    [ -n "$at" ] && adb shell input tap $at && return
+    sleep 1
+  done
+  echo "Nothing on the screen is called $1"
+  return 1
+}
+open_account second
+# It has a session of its own, so it had to sign in.
+[ "$(logins)" -eq 1 ]
+shot 3 7-second-account
+open_account default
+# The first one is still signed in.
+[ "$(logins)" -eq 0 ]
+sleep 3
+tap Accounts; shot 2 8-accounts
+: > out/server.log
+tap Second; wait_for '/commits/stats/'
+# Changing by hand keeps the session as well.
+[ "$(logins)" -eq 0 ]
+sleep 3
+tap Accounts; tap 'Edit Second'; shot 2 9-edit
+tap Delete; shot 2 10-delete; tap Delete
+: > out/server.log
+wait_for 'dashboard/pull-requests'
+adb shell "run-as $app cat shared_prefs/pocket.xml" > out/after-delete.txt
+grep -q First out/after-delete.txt
+[ "$(grep -c Second out/after-delete.txt || true)" -eq 0 ]
 adb shell dumpsys package com.google.android.webview | sed -n '/versionName/p'

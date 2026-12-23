@@ -55,10 +55,19 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: true
+  UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: BBPRPocket
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: true
 schemes:
   BBPRPocket:
     build:
       targets:
         BBPRPocket: all
     test:
-      targets: [Tests]
+      targets: [Tests, UITests]
