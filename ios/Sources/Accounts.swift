@@ -64,9 +64,8 @@ final class AccountStore {
     }
 
     /// What is left of deleted accounts. WebKit only removes a store that nothing uses any more.
+    /// Only call this once a page is open: before WebKit has started, it crashes the app.
     func removeLeftovers() {
-        // Starts WebKit. Asking for the identifiers before that crashes the app.
-        _ = WKWebsiteDataStore.default()
         Task {
             for id in await WKWebsiteDataStore.allDataStoreIdentifiers where !all.contains(where: { $0.id == id }) {
                 try? await WKWebsiteDataStore.remove(forIdentifier: id)
