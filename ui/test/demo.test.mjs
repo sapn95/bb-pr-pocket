@@ -291,9 +291,17 @@ test("the port answers, and survives a large body and an odd address", async () 
       redirect: "manual",
     });
     assert.doesNotMatch(answer.headers.get("Set-Cookie"), /Secure|__Host/);
-    const guess = () => fetch(`${origin}/login`, { method: "POST", body: "j_password=no" });
-    for (let i = 0; i < 10; i++) assert.equal((await guess()).status, 401);
-    assert.equal((await guess()).status, 429);
+    // Neither another spelling of the address nor a made-up header gets around the limit.
+    const guess = (path, from) =>
+      fetch(`${origin}${path}`, {
+        method: "POST",
+        body: "j_password=no",
+        headers: { "CF-Connecting-IP": from },
+      });
+    for (let i = 0; i < 10; i++) assert.equal((await guess("//login", `192.0.2.${i}`)).status, 401);
+    for (const path of ["/login", "//login", "/login?here", "/x/../login"]) {
+      assert.equal((await guess(path, "192.0.2.99")).status, 429, path);
+    }
   } finally {
     server.closeAllConnections();
     server.close();

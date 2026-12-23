@@ -50,20 +50,20 @@ export function demoServer(options) {
   const server = createServer(async (request, response) => {
     try {
       const { method, url, headers } = request;
-      if (method === "TRACE" || !URL.canParse(url.replace(/^\/+/, "/"), "http://demo.invalid")) {
+      const target = URL.parse(url.replace(/^\/+/, "/"), "http://demo.invalid");
+      if (method === "TRACE" || !target) {
         response.writeHead(400);
         return response.end();
       }
-      // Cloudflare sets this header itself, and only its tunnel reaches the published server.
-      const address = headers["cf-connecting-ip"] ?? request.socket.remoteAddress;
-      const isGuess = method === "POST" && url.startsWith("/login");
+      const address = headers[options.addressHeader] ?? request.socket.remoteAddress;
+      const isGuess = method === "POST" && target.pathname === "/login";
       if (isGuess && guesses.isBlocked(address)) {
         response.writeHead(429, { "Content-Type": "text/plain", "Retry-After": "900" });
         return response.end("Too many wrong passwords. Try again in 15 minutes.");
       }
       const hasBody = !["GET", "HEAD"].includes(method);
       const answer = await handle(
-        new Request(new URL(url.replace(/^\/+/, "/"), "http://demo.invalid"), {
+        new Request(target, {
           method,
           headers: { Cookie: headers.cookie ?? "" },
           ...(hasBody && { body: await bodyOf(request) }),
@@ -96,8 +96,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error(`Set DEMO_PASSWORD to at least ${MIN_PASSWORD} characters.`);
     process.exit(1);
   }
+  // Only for a proxy that always sets this header itself. Otherwise visitors could write it.
+  const addressHeader = process.env.ADDRESS_HEADER?.toLowerCase();
   const script = scriptFrom(readFileSync(new URL("../dist/pocket.js", import.meta.url), "utf8"));
-  const server = demoServer({ password, secure, script }).listen(port, () =>
+  const server = demoServer({ password, secure, script, addressHeader }).listen(port, () =>
     console.log(`http://localhost:${port}`),
   );
   for (const signal of ["SIGINT", "SIGTERM"]) {
