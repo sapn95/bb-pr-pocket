@@ -234,8 +234,11 @@ class MainActivity : Activity() {
     private fun use(account: Account) {
         val leaving = accounts.current
         cookiesOf(leaving).flush()
-        save(accounts.choose(account.id))
-        if (separate || leaving == null || leaving.id == account.id) recreate() else forget(leaving) { recreate() }
+        val change = {
+            save(accounts.choose(account.id))
+            recreate()
+        }
+        if (separate || leaving == null || leaving.id == account.id) change() else forget(leaving, change)
     }
 
     private fun save(changed: Accounts) {
@@ -292,12 +295,16 @@ class MainActivity : Activity() {
 
     /** Ends the session of this account on the phone, including that of a sign-in service. */
     private fun forget(account: Account, then: () -> Unit) {
+        question?.dismiss()
+        val isCurrent = account.id == accounts.current?.id
+        // Then the only session there is belongs to another account.
+        if (!separate && !isCurrent) return then()
         val name = profileName(account)
         // A session that was not used since the app started can go as a whole.
         if (name != null && deleteProfile(name)) return then()
         val storage = name?.let { ProfileStore.getInstance().getOrCreateProfile(it).webStorage }
         (storage ?: WebStorage.getInstance()).deleteAllData()
-        if (account.id == accounts.current?.id) web.clearCache(true)
+        if (isCurrent) web.clearCache(true)
         val cookies = cookiesOf(account)
         cookies.removeAllCookies {
             cookies.flush()

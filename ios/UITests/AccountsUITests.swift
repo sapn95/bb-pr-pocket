@@ -1,6 +1,7 @@
 import XCTest
 
 /// Goes through the accounts by hand. The addresses do not exist, so the page never loads.
+/// Needs a simulator without accounts, so delete the app there first.
 @MainActor
 final class AccountsUITests: XCTestCase {
     private let app = XCUIApplication()
