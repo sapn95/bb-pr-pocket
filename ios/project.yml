@@ -8,7 +8,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_TREAT_WARNINGS_AS_ERRORS: true
-    MARKETING_VERSION: 0.1.0
+    # Raise this by hand for each release. The testflight workflow sets the build number.
+    MARKETING_VERSION: 0.3.0
     CURRENT_PROJECT_VERSION: 1
 targets:
   BBPRPocket:
@@ -22,16 +23,29 @@ targets:
     info:
       path: build/Info.plist
       properties:
-        CFBundleDisplayName: Pocket
+        CFBundleDisplayName: BB PR Pocket
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        # Only the encryption of the system (https), so no export documents.
+        ITSAppUsesNonExemptEncryption: false
+        # An upload with iPad support is refused without these.
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.sapn95.pocket
         TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   Tests:
     type: bundle.unit-test
     platform: iOS
