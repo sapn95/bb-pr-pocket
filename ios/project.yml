@@ -9,7 +9,7 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_TREAT_WARNINGS_AS_ERRORS: true
     # Raise this by hand for each release. The testflight workflow sets the build number.
-    MARKETING_VERSION: 0.3.0
+    MARKETING_VERSION: 0.4.0
     CURRENT_PROJECT_VERSION: 1
 targets:
   BBPRPocket:
