@@ -75,6 +75,8 @@ private struct AccountForm: View {
     @State private var name: String
     @State private var isInvalid = false
     @State private var isDeleting = false
+    /// While a session is being removed, nothing else may open an account.
+    @State private var isBusy = false
 
     init(
         accounts: AccountStore,
@@ -110,6 +112,7 @@ private struct AccountForm: View {
             if let account {
                 Section {
                     Button("Sign out") {
+                        isBusy = true
                         Task {
                             await forget(account)
                             open(account)
@@ -124,9 +127,12 @@ private struct AccountForm: View {
                 }
             }
         }
+        .disabled(isBusy)
+        .navigationBarBackButtonHidden(isBusy)
+        .interactiveDismissDisabled(isBusy)
         .navigationTitle(account == nil ? "Add account" : "Edit account")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Save", action: save) } }
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(isBusy) } }
     }
 
     private func save() {
@@ -146,6 +152,7 @@ private struct AccountForm: View {
             return dismiss()
         }
         // The session belongs to the old server.
+        isBusy = true
         Task {
             await forget(account)
             accounts.save(changed)
@@ -155,6 +162,7 @@ private struct AccountForm: View {
 
     private func delete(_ account: Account) {
         let wasOnScreen = account.id == accounts.current?.id
+        isBusy = true
         Task {
             await forget(account)
             accounts.delete(account)

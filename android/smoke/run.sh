@@ -47,6 +47,9 @@ grep -q '/commits/stats/' out/server.log
 # Two accounts on the same server. The first one is the account from above.
 logins() { grep -c 'GET /login' out/server.log || true; }
 open_account() {
+  # Leaving the app writes the cookies down. A hard stop alone would lose the latest ones.
+  adb shell input keyevent KEYCODE_HOME
+  sleep 2
   adb shell am force-stop "$app"
   adb shell "run-as $app sh -c 'cat > shared_prefs/pocket.xml'" <<XML
 <map><string name="current">$1</string><string name="accounts">default&#9;https://10.0.2.2:8443&#9;First
@@ -93,8 +96,9 @@ tap Second; wait_for '/commits/stats/'
 [ "$(logins)" -eq 0 ]
 sleep 3
 tap Accounts; tap 'Edit Second'; shot 2 9-edit
-tap Delete; shot 2 10-delete; tap Delete
+tap Delete; shot 2 10-delete
 : > out/server.log
+tap Delete
 wait_for 'dashboard/pull-requests'
 adb shell "run-as $app cat shared_prefs/pocket.xml" > out/after-delete.txt
 grep -q First out/after-delete.txt
