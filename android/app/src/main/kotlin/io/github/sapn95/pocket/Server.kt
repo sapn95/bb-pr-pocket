@@ -17,7 +17,7 @@ fun parseServer(typed: String): String? {
     val port = if (uri.port == -1 || uri.port == 443) "" else ":${uri.port}"
     val context = uri.rawPath.orEmpty().split('/')
         .filter { it.isNotEmpty() }
-        .takeWhile { it !in ROUTES }
+        .takeWhile { it.lowercase() !in ROUTES }
         .joinToString("") { "/$it" }
     return "https://${uri.host.lowercase()}$port$context"
 }
