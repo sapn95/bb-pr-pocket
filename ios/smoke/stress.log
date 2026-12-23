@@ -1,3 +1,0 @@
-GET /dashboard
-GET /rest/api/latest/dashboard/pull-requests?state=OPEN&order=NEWEST&role=REVIEWER&limit=100&start=0
-GET /rest/build-status/latest/commits/stats/abc
