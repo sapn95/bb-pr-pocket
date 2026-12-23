@@ -8,9 +8,10 @@
   },
   "scripts": {
     "build": "node build.mjs",
+    "demo": "node demo/serve.mjs",
     "format": "prettier --write .",
     "lint": "prettier --check .",
-    "unit": "node --test --experimental-test-coverage --test-coverage-include=src/core.mjs --test-coverage-include=src/markdown.mjs --test-coverage-lines=95 --test-coverage-functions=95 --test-coverage-branches=85 test/*.test.mjs",
+    "unit": "node --test --experimental-test-coverage --test-coverage-include=src/core.mjs --test-coverage-include=src/markdown.mjs --test-coverage-include=demo/*.mjs --test-coverage-lines=95 --test-coverage-functions=95 --test-coverage-branches=85 test/*.test.mjs",
     "e2e": "playwright test",
     "gate": "npm run lint && npm run unit && npm run build && npm run e2e"
   },
