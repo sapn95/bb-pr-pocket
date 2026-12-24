@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { PULL_REQUESTS, REPOS } from "../demo/data.mjs";
 import { handle } from "../demo/demo.mjs";
 import { hunks } from "../demo/diff.mjs";
-import { demoServer, guard, scriptFrom } from "../demo/serve.mjs";
+import { demoServer, guard, placeFrom, scriptFrom } from "../demo/serve.mjs";
 
 const PASSWORD = "only-for-this-test";
 const FORM = `j_username=demo&j_password=${PASSWORD}`;
@@ -269,6 +270,22 @@ test("a diff keeps the changed lines apart when they are far from each other", (
   );
   assert.deepEqual(hunks("a", "a", 3), []);
   assert.equal(hunks("", "a", 3)[0].segments[0].type, "ADDED");
+});
+
+test("only this computer reaches the demo, unless it is told another address", async () => {
+  assert.deepEqual(placeFrom({}), { port: 8080, host: "127.0.0.1" });
+  assert.deepEqual(placeFrom({ PORT: "9000", LISTEN_HOST: "" }), { port: 9000, host: "127.0.0.1" });
+  assert.equal(placeFrom({ LISTEN_HOST: "0.0.0.0" }).host, "0.0.0.0");
+  const server = demoServer({ password: PASSWORD, secure: false });
+  await new Promise((done) => server.listen({ ...placeFrom({}), port: 0 }, done));
+  try {
+    assert.equal(server.address().address, "127.0.0.1");
+  } finally {
+    server.close();
+  }
+  // The proxy in front of the image is another container.
+  const image = readFileSync(new URL("../demo/Dockerfile", import.meta.url), "utf8");
+  assert.match(image, /^ENV .*\bLISTEN_HOST=0\.0\.0\.0\b/m);
 });
 
 test("the port answers, and survives a large body and an odd address", async () => {

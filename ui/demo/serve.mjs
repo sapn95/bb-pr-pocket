@@ -1,5 +1,6 @@
 // Runs the demo on a port: `npm run demo`, or with PUBLIC_HTTPS=1 behind a proxy that speaks https.
 // DEMO_PASSWORD is the password of the demo user. There is no default, so none can leak from here.
+// LISTEN_HOST is the address to listen on, for a proxy that runs somewhere else.
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
@@ -45,6 +46,15 @@ export function guard() {
   };
 }
 
+/**
+ * Where the demo listens. It speaks plain http, so the password and the session would cross the
+ * network as they are: only this computer may reach it, unless LISTEN_HOST names another address.
+ */
+export const placeFrom = (env) => ({
+  port: Number(env.PORT ?? 8080),
+  host: env.LISTEN_HOST || "127.0.0.1",
+});
+
 export function demoServer(options) {
   const guesses = guard();
   const server = createServer(async (request, response) => {
@@ -89,7 +99,7 @@ export function demoServer(options) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.PORT ?? 8080);
+  const place = placeFrom(process.env);
   const secure = process.env.PUBLIC_HTTPS === "1";
   const password = process.env.DEMO_PASSWORD ?? "";
   if (password.length < MIN_PASSWORD) {
@@ -99,8 +109,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // Only for a proxy that always sets this header itself. Otherwise visitors could write it.
   const addressHeader = process.env.ADDRESS_HEADER?.toLowerCase();
   const script = scriptFrom(readFileSync(new URL("../dist/pocket.js", import.meta.url), "utf8"));
-  const server = demoServer({ password, secure, script, addressHeader }).listen(port, () =>
-    console.log(`http://localhost:${port}`),
+  const server = demoServer({ password, secure, script, addressHeader }).listen(place, () =>
+    console.log(`http://localhost:${place.port}`),
   );
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => {
