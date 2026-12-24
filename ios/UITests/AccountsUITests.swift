@@ -38,6 +38,22 @@ final class AccountsUITests: XCTestCase {
         name.typeText("Second")
         app.buttons["Save"].tap()
 
+        // Ending the session of the other account leaves the one on screen where it is.
+        edit("Second")
+        app.buttons["Sign out"].tap()
+        XCTAssertTrue(app.navigationBars["Accounts"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["First, a.invalid"].isSelected)
+        // So does moving it to another server, which ends its session as well.
+        edit("Second")
+        let moved = app.textFields["Bitbucket server"]
+        XCTAssertTrue(moved.waitForExistence(timeout: 5))
+        moved.tap()
+        moved.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40) + "c.invalid")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.navigationBars["Accounts"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["First, a.invalid"].isSelected)
+        XCTAssertFalse(app.buttons["Second, c.invalid"].isSelected)
+
         delete("Second")
         XCTAssertTrue(app.buttons["Edit First"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Edit Second"].exists)
@@ -66,10 +82,14 @@ final class AccountsUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Accounts"].waitForExistence(timeout: 5))
     }
 
+    private func edit(_ label: String) {
+        let button = app.buttons["Edit \(label)"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        button.tap()
+    }
+
     private func delete(_ label: String) {
-        let edit = app.buttons["Edit \(label)"]
-        XCTAssertTrue(edit.waitForExistence(timeout: 5))
-        edit.tap()
+        edit(label)
         app.buttons["Delete account"].tap()
         let sure = app.buttons["Delete"]
         XCTAssertTrue(sure.waitForExistence(timeout: 5))
