@@ -4,8 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 app=io.github.sapn95.pocket
 mkdir -p out && : > out/server.log
+# For a second server: a certificate that the app was not built to trust.
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=10.0.2.2" \
+  -addext "subjectAltName=IP:10.0.2.2" -keyout out/other-key.pem -out out/other-cert.pem 2>/dev/null
 node server.mjs out/key.pem out/cert.pem >> out/server.log 2>&1 &
-trap 'kill %1; adb logcat -d > out/logcat.txt' EXIT
+node server.mjs out/other-key.pem out/other-cert.pem 8444 > out/other.log 2>&1 &
+trap 'kill %1 %2; adb logcat -d > out/logcat.txt' EXIT
 shot() { sleep "$1"; adb exec-out screencap -p > "out/$2.png"; }
 adb shell cmd uimode night yes
 adb install -r ../app/build/outputs/apk/debug/app-debug.apk
@@ -129,4 +133,27 @@ tap Accounts; tap 'Edit Second'
 tap 'Sign out'
 wait_for '/commits/stats/'
 [ "$(logins)" -eq 1 ]
+
+# A server whose certificate the phone does not trust. The app answers for its own page itself,
+# so the first request that fails is one of the interface, and the app has to say why.
+shows() {
+  for _ in $(seq 10); do
+    adb exec-out uiautomator dump /dev/tty > out/screen.txt 2>/dev/null || true
+    grep -qF "$1" out/screen.txt && return
+    sleep 1
+  done
+  echo "::error::The screen never said: $1"
+  return 1
+}
+stop_app
+adb shell "run-as $app sh -c 'cat > shared_prefs/pocket.xml'" <<XML
+<map><string name="current">default</string><string name="accounts">default&#9;https://10.0.2.2:8444&#9;First</string></map>
+XML
+adb shell am start -W -n "$app/.MainActivity"
+shows 'The phone does not trust the certificate of this server.'
+shot 0 11-certificate
+# The interface asks again every few seconds. Closed once, the message has to stay away.
+adb shell input keyevent KEYCODE_BACK
+sleep 15
+shows 'No connection to the server.'
 adb shell dumpsys package com.google.android.webview | sed -n '/versionName/p'
