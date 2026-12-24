@@ -24,6 +24,29 @@ class OwnPageTest {
     }
 
     @Test
+    fun knowsWhatIsOnTheServerItself() {
+        listOf(
+            "https://git.example.com/bitbucket/rest/api/latest/dashboard/pull-requests?state=OPEN",
+            "https://git.example.com/bitbucket/login?next=/dashboard",
+            // A certificate belongs to host and port, whatever the path.
+            "https://git.example.com/elsewhere",
+        ).forEach { assertTrue(it, page.isOnServer(it)) }
+        listOf(
+            "https://cdn.example.com/picture.png",
+            "https://git.example.com.example.org/bitbucket/rest/api/latest/repos",
+            "https://git.example.com:8443/bitbucket/rest/api/latest/repos",
+            "http://git.example.com/bitbucket/rest/api/latest/repos",
+            "",
+        ).forEach { assertFalse(it, page.isOnServer(it)) }
+        assertFalse(page.isOnServer(null))
+
+        val other = OwnPage("https://example.com:8443", "the script")
+        assertTrue(other.isOnServer("https://example.com:8443/rest/api/latest/repos"))
+        assertFalse(other.isOnServer("https://example.com/rest/api/latest/repos"))
+        assertFalse(other.isOnServer("https://example.com:84430/rest/api/latest/repos"))
+    }
+
+    @Test
     fun leavesEverythingElseToTheServer() {
         listOf(
             "https://git.example.com/bitbucket/dashboard",

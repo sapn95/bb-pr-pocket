@@ -10,6 +10,9 @@ class OwnPage(server: String, private val script: String) {
     val address = "$server/dashboard?pocket"
     private val scriptAddress = "$server/dashboard?pocket.js"
 
+    /** Scheme, host and port. A certificate belongs to these, whatever the path. */
+    private val origin = "https://" + server.removePrefix("https://").substringBefore('/')
+
     /** Runs on every page of the server, and leaves all but the dashboard alone. */
     val redirect = """
         if (window.top === window && location.pathname.replace(/\/$/, "") === new URL("$server/dashboard").pathname &&
@@ -18,6 +21,9 @@ class OwnPage(server: String, private val script: String) {
 
     /** Whether this is our page, at whatever place inside it. */
     fun isShownAt(url: String?) = url?.substringBefore('#') == address
+
+    /** Whether this address is on the server itself, where the interface sends what it asks. */
+    fun isOnServer(url: String?) = url?.startsWith("$origin/") == true
 
     fun fileFor(url: String): File? = when (url.substringBefore('#')) {
         address -> File("text/html", HTML, POLICY)
