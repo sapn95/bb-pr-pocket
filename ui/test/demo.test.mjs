@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { PULL_REQUESTS, REPOS } from "../demo/data.mjs";
 import { handle } from "../demo/demo.mjs";
 import { hunks } from "../demo/diff.mjs";
-import { demoServer, guard, scriptFrom } from "../demo/serve.mjs";
+import { demoServer, guard, nameOf, placeFrom, scriptFrom, start } from "../demo/serve.mjs";
 
 const PASSWORD = "only-for-this-test";
 const FORM = `j_username=demo&j_password=${PASSWORD}`;
@@ -269,6 +270,30 @@ test("a diff keeps the changed lines apart when they are far from each other", (
   );
   assert.deepEqual(hunks("a", "a", 3), []);
   assert.equal(hunks("", "a", 3)[0].segments[0].type, "ADDED");
+});
+
+test("only this computer reaches the demo, unless it is told another address", async (t) => {
+  assert.deepEqual(placeFrom({}), { port: 8080, host: "127.0.0.1" });
+  assert.deepEqual(placeFrom({ PORT: "9000", LISTEN_HOST: "" }), { port: 9000, host: "127.0.0.1" });
+  assert.equal(placeFrom({ LISTEN_HOST: "0.0.0.0" }).host, "0.0.0.0");
+  // The way `npm run demo` starts it, on any free port.
+  const print = t.mock.method(console, "log", () => {});
+  const server = start({ PORT: "0" }, { password: PASSWORD, secure: false });
+  t.after(() => server.close());
+  await new Promise((done) => server.once("listening", done));
+  const { address, port } = server.address();
+  assert.equal(address, "127.0.0.1");
+  assert.deepEqual(print.mock.calls[0].arguments, [`http://localhost:${port}`]);
+  // The proxy in front of the image is another container.
+  const image = readFileSync(new URL("../demo/Dockerfile", import.meta.url), "utf8");
+  assert.match(image, /^ENV .*\bLISTEN_HOST=0\.0\.0\.0\b/m);
+});
+
+test("the demo prints an address that a browser can open", () => {
+  for (const host of ["127.0.0.1", "0.0.0.0", "::"]) assert.equal(nameOf(host), "localhost");
+  // Told one address, it does not answer on localhost.
+  for (const host of ["192.0.2.7", "demo.example.com"]) assert.equal(nameOf(host), host);
+  assert.equal(nameOf("2001:db8::7"), "[2001:db8::7]");
 });
 
 test("the port answers, and survives a large body and an odd address", async () => {

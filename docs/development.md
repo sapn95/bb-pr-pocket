@@ -54,14 +54,17 @@ DEMO_PASSWORD=choose-something-long npm run demo
 Then open <http://localhost:8080> and sign in as `demo` with that password. The
 interface runs right there in the browser. Never commit the password of a demo
 that others can reach. The apps only take an https address, so put a proxy in front to use
-the demo from a phone, and start it with `PUBLIC_HTTPS=1`.
+the demo from a phone, and start it with `PUBLIC_HTTPS=1`. The demo speaks plain
+http and listens on this computer only. If the proxy runs somewhere else, name
+the address to listen on in `LISTEN_HOST`.
 
 The server keeps nothing. What someone approves or merges is in that person's
 own signed cookie and gone after a day. A new password ends all sessions. The tests in `ui/test/demo.spec.mjs` run the
 interface against it.
 
 A tag such as `demo-v1.0.0` builds `ui/demo/Dockerfile` and pushes it as
-`ghcr.io/sapn95/bb-pr-pocket-demo:1.0.0`. The image speaks http on port 8080 and
+`ghcr.io/sapn95/bb-pr-pocket-demo:1.0.0`. The image speaks http on port 8080, on
+every IPv4 address of its container (`LISTEN_HOST=0.0.0.0`), and
 expects a proxy with https in front and `DEMO_PASSWORD` in its environment.
 If the proxy always sets a header with the address of the visitor, name it in
 `ADDRESS_HEADER`; wrong passwords are then counted per visitor.
