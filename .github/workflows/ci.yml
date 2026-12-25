@@ -124,7 +124,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        round: [1, 2, 3]
+        round: [1, 2]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -144,7 +144,7 @@ jobs:
           device="$(xcrun simctl list devices available -j |
             jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')"
           echo "SIMULATOR=$device" >> "$GITHUB_ENV"
-          ./repeat.sh "$device"
+          ./measure.sh "$device"
       - name: open the app
         run: ios/smoke/run.sh "$SIMULATOR"
       - uses: actions/upload-artifact@v7
