@@ -162,7 +162,8 @@ class MainActivity : Activity() {
         return show().also { question = it }
     }
 
-    private fun showFailure(reason: CharSequence) {
+    /** [canStay] means that the page behind the message is still of use. OK only closes the message. */
+    private fun showFailure(reason: CharSequence, canStay: Boolean = false) {
         if (isFinishing) return
         progress.visibility = View.GONE
         AlertDialog.Builder(this)
@@ -170,6 +171,7 @@ class MainActivity : Activity() {
             .setMessage(reason)
             .setPositiveButton(R.string.retry) { _, _ -> accounts.current?.let { open(it.server) } }
             .setNeutralButton(R.string.accounts) { _, _ -> showAccounts() }
+            .apply { if (canStay) setNegativeButton(android.R.string.ok, null) }
             .ask()
     }
 
@@ -423,6 +425,9 @@ class MainActivity : Activity() {
         /** What the page loads besides itself. Filled on WebView's own thread. */
         private val parts: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+        /** This page has been told that the phone does not trust the server. */
+        private var saidUntrusted = false
+
         /** True keeps the WebView where it is. */
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url
@@ -454,6 +459,7 @@ class MainActivity : Activity() {
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             progress.visibility = View.VISIBLE
             parts.clear()
+            saidUntrusted = false
             if (ownPage?.isShownAt(url) != true) beenAway = true
         }
 
@@ -484,8 +490,19 @@ class MainActivity : Activity() {
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             handler.cancel()
-            // A picture or script with a bad certificate is left out, and the page stays.
-            if (error.url !in parts) showFailure(getString(R.string.bad_certificate))
+            val isPart = error.url in parts
+            if (isPart) {
+                // A picture or script with a bad certificate is left out, and the page stays. Not so
+                // on our own page: it comes from the app, so the first to ask the server is the
+                // interface, and all it can say is that there is no connection. It asks again every
+                // few seconds, so once is enough, and never in place of a form that someone is
+                // filling in.
+                val page = ownPage ?: return
+                if (!page.isShownAt(view.url) || !page.isOnServer(error.url)) return
+                if (saidUntrusted || question?.isShowing == true) return
+            }
+            saidUntrusted = true
+            showFailure(getString(R.string.bad_certificate), canStay = isPart)
         }
 
         /** Android took the memory of the page away. Without this the whole app would end. */

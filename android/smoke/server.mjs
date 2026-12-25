@@ -1,4 +1,5 @@
 // A stand-in Bitbucket for the emulator: enough answers to open the app and scroll.
+// Give it a key, a certificate and, if 8443 is taken, a port.
 import { readFileSync } from "node:fs";
 import { createServer } from "node:https";
 
@@ -48,4 +49,4 @@ createServer({ key, cert }, (request, response) => {
       : { values: list, isLastPage: true };
   response.writeHead(200, { "Content-Type": "application/json", "X-AUSERNAME": "me" });
   response.end(JSON.stringify(body));
-}).listen(8443);
+}).listen(Number(process.argv[4] ?? 8443));
