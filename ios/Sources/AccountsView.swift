@@ -115,7 +115,7 @@ private struct AccountForm: View {
                         isBusy = true
                         Task {
                             await forget(account)
-                            open(account)
+                            reopen(account)
                         }
                     }
                     Button("Delete account", role: .destructive) { isDeleting = true }
@@ -156,8 +156,13 @@ private struct AccountForm: View {
         Task {
             await forget(account)
             accounts.save(changed)
-            open(changed)
+            reopen(changed)
         }
+    }
+
+    /// After its session ended. The account on screen stays the same one.
+    private func reopen(_ account: Account) {
+        if account.id == accounts.current?.id { open(account) } else { dismiss() }
     }
 
     private func delete(_ account: Account) {
