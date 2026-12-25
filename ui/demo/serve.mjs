@@ -1,6 +1,7 @@
 // Runs the demo on a port: `npm run demo`, or with PUBLIC_HTTPS=1 behind a proxy that speaks https.
 // DEMO_PASSWORD is the password of the demo user. There is no default, so none can leak from here.
-// LISTEN_HOST is the address to listen on, for a proxy that runs somewhere else.
+// LISTEN_HOST is the address to listen on, for a proxy that runs somewhere else. Not HOST, because
+// some shells set that already, to the name of the computer.
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
@@ -55,6 +56,12 @@ export const placeFrom = (env) => ({
   host: env.LISTEN_HOST || "127.0.0.1",
 });
 
+/** The host in the link to open. "Every address" is none itself, but it includes this computer. */
+export const nameOf = (host) => {
+  if (["127.0.0.1", "0.0.0.0", "::"].includes(host)) return "localhost";
+  return host.includes(":") ? `[${host}]` : host;
+};
+
 export function demoServer(options) {
   const guesses = guard();
   const server = createServer(async (request, response) => {
@@ -98,8 +105,16 @@ export function demoServer(options) {
   return server;
 }
 
+/** Starts the demo where `env` says, and prints the address to open. */
+export function start(env, options) {
+  const place = placeFrom(env);
+  const server = demoServer(options).listen(place, () =>
+    console.log(`http://${nameOf(place.host)}:${server.address().port}`),
+  );
+  return server;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const place = placeFrom(process.env);
   const secure = process.env.PUBLIC_HTTPS === "1";
   const password = process.env.DEMO_PASSWORD ?? "";
   if (password.length < MIN_PASSWORD) {
@@ -109,9 +124,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // Only for a proxy that always sets this header itself. Otherwise visitors could write it.
   const addressHeader = process.env.ADDRESS_HEADER?.toLowerCase();
   const script = scriptFrom(readFileSync(new URL("../dist/pocket.js", import.meta.url), "utf8"));
-  const server = demoServer({ password, secure, script, addressHeader }).listen(place, () =>
-    console.log(`http://localhost:${place.port}`),
-  );
+  const server = start(process.env, { password, secure, script, addressHeader });
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => {
       server.close(() => process.exit(0));

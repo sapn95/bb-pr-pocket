@@ -64,7 +64,7 @@ interface against it.
 
 A tag such as `demo-v1.0.0` builds `ui/demo/Dockerfile` and pushes it as
 `ghcr.io/sapn95/bb-pr-pocket-demo:1.0.0`. The image speaks http on port 8080, on
-every address of its container (`LISTEN_HOST=0.0.0.0`), and
+every IPv4 address of its container (`LISTEN_HOST=0.0.0.0`), and
 expects a proxy with https in front and `DEMO_PASSWORD` in its environment.
 If the proxy always sets a header with the address of the visitor, name it in
 `ADDRESS_HEADER`; wrong passwords are then counted per visitor.
