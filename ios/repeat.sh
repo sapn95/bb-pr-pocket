@@ -1,8 +1,10 @@
 #!/bin/bash
-# An experiment, not for main: runs the tests again and again, every second time on a busy computer,
-# and says in the summary of the run how each one ended and how long the test waited for what.
+# An experiment, not for main: runs the tests again and again, each time in a simulator that was
+# erased before, as on a new runner. Says in the summary of the run how each one ended.
 set -uo pipefail
 device=$1
+limit=${2:-420}
+total=${3:-1020}
 args=(-project BBPRPocket.xcodeproj -scheme BBPRPocket -destination "id=$device"
   -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO)
 quick=()
@@ -11,33 +13,37 @@ case "$(xcodebuild -help 2>&1)" in
 esac
 xcodebuild build-for-testing "${args[@]}" > build.log 2>&1 || { tail -30 build.log; exit 1; }
 one_line() { sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}'; }
-table=""; failed=0; n=0
-while [ "$SECONDS" -lt 960 ]; do
-  n=$((n + 1)); state=calm; load=()
-  if [ $((n % 2)) -eq 0 ]; then
-    state=busy
-    for _ in 1 2 3 4 5 6; do yes > /dev/null & load+=("$!"); done
-  fi
-  xcrun simctl uninstall "$device" io.github.sapn95.pocket || true
+failed=0; n=0
+while [ "$SECONDS" -lt "$total" ]; do
+  n=$((n + 1))
+  xcrun simctl shutdown "$device" 2> /dev/null
+  xcrun simctl erase "$device"
   began=$SECONDS; result=passed
-  xcodebuild test-without-building "${args[@]}" ${quick[@]+"${quick[@]}"} > run.log 2>&1 || result=FAILED
-  took=$((SECONDS - began))
-  for pid in ${load[@]+"${load[@]}"}; do kill "$pid"; done
-  where=$(sed -nE 's/^.*\/([A-Za-z]+\.swift:[0-9]+): error: (.*)$/\1 \2/p' run.log | head -2 | cut -c1-200 | tr '\n' ' ')
-  table+="$n $state $result ${took}s $where"$'\n'
-  echo "$n $state $result ${took}s $where"
-  if [ "$result" = FAILED ]; then
-    failed=$((failed + 1))
-    # The last steps before the first error, with their times.
-    context=$(grep -n -m1 ': error: ' run.log | cut -d: -f1)
-    [ -n "$context" ] || context=$(wc -l < run.log)
-    if [ "$failed" -le 6 ]; then
-      echo "::error title=run $n $state::$(head -n "$context" run.log | tail -25 | cut -c1-220 | one_line)"
+  xcodebuild test-without-building "${args[@]}" ${quick[@]+"${quick[@]}"} > run.log 2>&1 &
+  test=$!
+  while kill -0 "$test" 2> /dev/null; do
+    if [ $((SECONDS - began)) -ge "$limit" ]; then
+      result=HUNG
+      kill "$test"; sleep 5; kill -9 "$test" 2> /dev/null
+      break
     fi
-  fi
-  if [ "$n" -le 2 ]; then
-    echo "::notice title=steps of run $n $state::$(grep -E '^ *t = ' run.log | grep -E 'Waiting|Wait for|Tap|Type|Synthesize' | cut -c1-140 | one_line)"
+    sleep 2
+  done
+  wait "$test" || [ "$result" = HUNG ] || result=FAILED
+  took=$((SECONDS - began))
+  echo "$n $result ${took}s"
+  if [ "$result" = passed ]; then
+    steps=$(grep -E '^ *t = .*(Tap|Type|Waiting)' run.log | sed -n '/Edit b.invalid/,$p' |
+      sed -E 's/^ *t = *//; s/ to exist$//' | cut -c1-80 | one_line)
+    echo "::notice title=run $n passed in ${took}s::$steps"
+  else
+    failed=$((failed + 1))
+    # The last steps before the first error, or before the end if there is none.
+    last=$(grep -n -m1 -E ': error: |^Testing failed' run.log | cut -d: -f1)
+    [ -n "$last" ] || last=$(wc -l < run.log)
+    echo "::error title=run $n $result after ${took}s::$(head -n "$last" run.log | grep -v 'Synthesize event' |
+      tail -24 | cut -c1-165 | one_line)"
   fi
 done
-echo "::notice title=$failed of $n runs failed::$(printf '%s' "$table" | one_line)"
+echo "$failed of $n runs did not pass"
 [ "$failed" -eq 0 ]

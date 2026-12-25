@@ -121,6 +121,10 @@ jobs:
     needs: ui
     runs-on: macos-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -146,7 +150,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: simulator-pictures
+          name: simulator-pictures-${{ matrix.round }}
           path: |
             ios/smoke/out/*.png
             ios/smoke/out/*.log
