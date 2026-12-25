@@ -6,13 +6,17 @@ import XCTest
 final class AccountsUITests: XCTestCase {
     private let app = XCUIApplication()
 
+    /// A new runner in CI can be several times slower than a phone. Waiting ends as soon as the
+    /// element is there, so a long limit costs no time where things work.
+    private let patience: TimeInterval = 60
+
     override func setUp() async throws { continueAfterFailure = false }
 
     func testAddsSwitchesRenamesAndDeletes() {
         app.launch()
 
         fill(server: "http://a.invalid", name: "First")
-        XCTAssertTrue(app.staticTexts["Enter an https address."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Enter an https address."].waitForExistence(timeout: patience))
         let server = app.textFields["Bitbucket server"]
         server.tap()
         server.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40) + "a.invalid")
@@ -22,17 +26,17 @@ final class AccountsUITests: XCTestCase {
         app.buttons["Add account"].tap()
         fill(server: "b.invalid", name: "")
         openList()
-        XCTAssertTrue(app.buttons["b.invalid"].isSelected)
+        expectChosen("b.invalid")
         XCTAssertFalse(app.buttons["First, a.invalid"].isSelected)
         keepPicture("list")
 
         app.buttons["First, a.invalid"].tap()
         openList()
-        XCTAssertTrue(app.buttons["First, a.invalid"].isSelected)
+        expectChosen("First, a.invalid")
 
-        app.buttons["Edit b.invalid"].tap()
+        edit("b.invalid")
         let name = app.textFields["Name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertTrue(name.waitForExistence(timeout: patience))
         keepPicture("form")
         name.tap()
         name.typeText("Second")
@@ -41,30 +45,30 @@ final class AccountsUITests: XCTestCase {
         // Ending the session of the other account leaves the one on screen where it is.
         edit("Second")
         app.buttons["Sign out"].tap()
-        XCTAssertTrue(app.navigationBars["Accounts"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["First, a.invalid"].isSelected)
+        XCTAssertTrue(app.navigationBars["Accounts"].waitForExistence(timeout: patience))
+        expectChosen("First, a.invalid")
         // So does moving it to another server, which ends its session as well.
         edit("Second")
         let moved = app.textFields["Bitbucket server"]
-        XCTAssertTrue(moved.waitForExistence(timeout: 5))
+        XCTAssertTrue(moved.waitForExistence(timeout: patience))
         moved.tap()
         moved.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40) + "c.invalid")
         app.buttons["Save"].tap()
-        XCTAssertTrue(app.navigationBars["Accounts"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["First, a.invalid"].isSelected)
+        XCTAssertTrue(app.navigationBars["Accounts"].waitForExistence(timeout: patience))
+        expectChosen("First, a.invalid")
         XCTAssertFalse(app.buttons["Second, c.invalid"].isSelected)
 
         delete("Second")
-        XCTAssertTrue(app.buttons["Edit First"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Edit First"].waitForExistence(timeout: patience))
         XCTAssertFalse(app.buttons["Edit Second"].exists)
         delete("First")
         // Without an account the app asks for one.
-        XCTAssertTrue(app.navigationBars["Add account"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Add account"].waitForExistence(timeout: patience))
     }
 
     private func fill(server: String, name: String) {
         let field = app.textFields["Bitbucket server"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(field.waitForExistence(timeout: patience))
         field.tap()
         field.typeText(server)
         if !name.isEmpty {
@@ -77,22 +81,31 @@ final class AccountsUITests: XCTestCase {
     /// The page does not load, and the message about it leads to the accounts.
     private func openList() {
         let button = app.alerts.buttons["Accounts"]
-        XCTAssertTrue(button.waitForExistence(timeout: 60))
+        XCTAssertTrue(button.waitForExistence(timeout: patience))
         button.tap()
-        XCTAssertTrue(app.navigationBars["Accounts"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Accounts"].waitForExistence(timeout: patience))
+    }
+
+    /// Reading the row at once is too early while the list is still sliding in.
+    private func expectChosen(_ label: String) {
+        let row = app.buttons[label]
+        XCTAssertTrue(row.waitForExistence(timeout: patience))
+        let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: row)
+        XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: patience), .completed)
     }
 
     private func edit(_ label: String) {
         let button = app.buttons["Edit \(label)"]
-        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        XCTAssertTrue(button.waitForExistence(timeout: patience))
         button.tap()
+        XCTAssertTrue(app.navigationBars["Edit account"].waitForExistence(timeout: patience))
     }
 
     private func delete(_ label: String) {
         edit(label)
         app.buttons["Delete account"].tap()
         let sure = app.buttons["Delete"]
-        XCTAssertTrue(sure.waitForExistence(timeout: 5))
+        XCTAssertTrue(sure.waitForExistence(timeout: patience))
         sure.tap()
     }
 
