@@ -56,7 +56,7 @@ needs a current Android System WebView. An old one signs you out when you switch
 | The sign-in page leads nowhere | Go back on Android, or tap **Accounts** above the page on the iPhone (a shake works too). There you can change the address. |
 | A passkey or security key does not work | Choose another way to sign in. They often do not work inside an app. |
 | Your company refuses the sign-in | Some companies only allow managed phones or their own apps. The app cannot change that. |
-| The phone does not trust the certificate | Ask your IT department. The server needs https with a certificate your phone knows. |
+| The phone does not trust the certificate | Check the network or the VPN first. Then ask your IT department: the server needs https with a certificate your phone knows. On Android, a certificate authority that you or your company installed on the phone does not count. |
 | Code search is not available | Your server runs without Bitbucket's search server. |
 | Android refuses an update | An app from another source is installed. Remove it, then install again. |
 

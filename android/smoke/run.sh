@@ -152,8 +152,9 @@ XML
 adb shell am start -W -n "$app/.MainActivity"
 shows 'The phone does not trust the certificate of this server.'
 shot 0 11-certificate
-# The interface asks again every few seconds. Closed once, the message has to stay away.
-adb shell input keyevent KEYCODE_BACK
+# OK leaves the page where it is. The interface asks again every few seconds, and closed once, the
+# message has to stay away.
+tap OK
 sleep 15
 shows 'No connection to the server.'
 adb shell dumpsys package com.google.android.webview | sed -n '/versionName/p'
