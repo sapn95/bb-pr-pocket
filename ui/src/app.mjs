@@ -14,6 +14,7 @@ import {
   isUser,
   matchesPr,
   mergeBlocks,
+  nextPr,
   parseRoute,
   prApi,
   prHash,
@@ -83,7 +84,8 @@ function start() {
     .tabs a, .tabs > span { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 56px; color: var(--dim); font-size: 12px; text-decoration: none; }
     .tabs a[aria-current] { color: var(--link); font-weight: 600; } .tabs.step a, .tabs.step > span { font-size: 15px; } .tabs.step a { color: var(--link); }
     .acts { flex-wrap: wrap; gap: 8px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); } .acts p { flex: 1 0 100%; margin: 0; }
-    .acts button { flex: 1; min-height: 48px; border: 1px solid var(--edge); border-radius: 6px; background: none; color: var(--fg); font: inherit; cursor: pointer; }
+    .acts button, .acts a, .acts > span { flex: 1; min-height: 48px; border: 1px solid var(--edge); border-radius: 6px; background: none; color: var(--fg); font: inherit; cursor: pointer; }
+    .acts > span { border-color: var(--line); color: var(--dim); cursor: default; }
     .acts .main { border-color: var(--link); background: var(--link); color: var(--card); font-weight: 600; }
     main { flex: 1; min-height: 0; padding: 0 max(0px, (100% - 900px) / 2) 16px; overflow: hidden auto; overscroll-behavior: contain; }
     .field { padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); } label { display: block; margin-bottom: 4px; color: var(--dim); font-size: 13px; }
@@ -631,6 +633,8 @@ function start() {
 
   /** The verdict to show in the inbox, or null for all. It stays when you come back from a page. */
   let wanted = null;
+  /** The inbox as last shown, to go from one pull request to the next without a new request. */
+  let queue = { prs: [], verdict: null };
   function verdictChips(prs, update) {
     const choices = [
       ["All", null],
@@ -665,6 +669,7 @@ function start() {
       more: filtered ? (update) => verdictChips(list.values, update) : null,
       load: async (typed) => {
         const found = [...cards].filter(([pr]) => fits(pr) && matchesPr(pr, typed));
+        if (byVerdict) queue = { prs: found.map(([pr]) => pr), verdict: wanted };
         const none = typed || (filtered && wanted) ? "No match." : "Nothing open here.";
         return [found.length ? found.map(([, card]) => card) : message(none), incomplete(list)];
       },
@@ -700,9 +705,24 @@ function start() {
       rich(comment.text),
     );
 
+  /** Takes the place of this page in the history, so that Back still leads to the list. */
+  function goOn(event) {
+    event.preventDefault();
+    history.replaceState(history.state, "", event.currentTarget.getAttribute("href"));
+    track();
+    render(false, true);
+  }
+
   function reviewBar(route, pr) {
     const actions = reviewActions(pr, me);
-    if (!actions.length) return tabBar("pr");
+    const next = nextPr(queue, prHash(route), me);
+    if (!actions.length && !next) return tabBar("pr");
+    const mainNext = actions.some((action) => action.main) ? null : "main";
+    const onward = next
+      ? h("a", { class: mainNext, href: prHash(refOf(next)), onclick: goOn }, "Next PR")
+      : next === null
+        ? span("Next PR")
+        : null;
     const bar = h("div", { class: "tabs acts", role: "group", "aria-label": "Your review" });
     const button = (label, main, onclick) =>
       h("button", { class: main ? "main" : null, onclick }, label);
@@ -760,6 +780,7 @@ function start() {
     function reset() {
       bar.replaceChildren(
         ...actions.map((action) => button(action.label, action.main, () => choose(action))),
+        ...(onward ? [onward] : []),
       );
     }
     reset();
@@ -849,6 +870,9 @@ function start() {
       part(`${api}/activities`),
     ]);
     see(api, pr);
+    // The list may be older than your review or the merge.
+    const here = prHash(route);
+    queue.prs = queue.prs.map((old) => (prHash(refOf(old)) === here ? pr : old));
     const heading = (name, count, { error }) => [
       h("h2", null, error ? name : `${name} (${count})`),
       error ? failed(error, reload) : null,

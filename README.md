@@ -9,6 +9,7 @@ Review pull requests from Bitbucket Data Center on your phone.
 - See what waits for your review, and read the changes.
 - See what you have already said, and show only what you have not reviewed yet.
 - Approve, take it back, or mark a pull request as needing work.
+- Go straight on to the next one with **Next PR**, without going back to the list.
 - Merge, or see what still stands in the way.
 - Look through repositories, branches and files, and search the code.
 - Keep several accounts and change between them with a tap.
