@@ -841,3 +841,32 @@ it("a pull request that is not from the inbox has no next one", async ({ page, s
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
   await expect(page.getByText("Next PR")).toHaveCount(0);
 });
+
+it("a late answer to an older inbox does not change what comes next", async ({ page, server }) => {
+  const list = "/rest/api/latest/dashboard/pull-requests";
+  const second = { ...reviewed("UNAPPROVED"), id: 8, title: "Second one" };
+  server.override[base] = reviewed("UNAPPROVED");
+  server.override[list] = last([reviewed("UNAPPROVED"), second]);
+  let answerFirst;
+  server.hook = ({ path, response }) => {
+    if (path !== list || answerFirst) return false;
+    // The headers go out at once, or Chromium holds back the second request for the same address.
+    response.writeHead(200, {
+      "Content-Type": "application/json",
+      "X-AUSERNAME": "me",
+      "Cache-Control": "no-store",
+    });
+    response.flushHeaders();
+    answerFirst = () => response.end(JSON.stringify(last([second])));
+    return true;
+  };
+  await server.open();
+  await expect.poll(() => !!answerFirst).toBe(true);
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(page.getByText("Second one")).toBeVisible();
+  const arrived = page.waitForEvent("requestfinished", (request) => request.url().includes(list));
+  answerFirst();
+  await arrived;
+  await page.getByText(pr.title).click();
+  await expect(page.getByRole("link", { name: "Next PR" })).toBeVisible();
+});

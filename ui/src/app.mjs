@@ -660,7 +660,7 @@ function start() {
   }
 
   /** Open pull requests with a search field. It filters what is loaded, so it answers at once. */
-  function prFinder(list, byVerdict = false) {
+  function prFinder(list, byVerdict = false, isLatest = () => false) {
     const cards = new Map(list.values.map((pr) => [pr, prItem(pr)]));
     const filtered = byVerdict && me && list.values.length > 0;
     const fits = (pr) => !filtered || !wanted || verdictOf(pr, me) === wanted;
@@ -669,7 +669,7 @@ function start() {
       more: filtered ? (update) => verdictChips(list.values, update) : null,
       load: async (typed) => {
         const found = [...cards].filter(([pr]) => fits(pr) && matchesPr(pr, typed));
-        if (byVerdict) queue = { prs: found.map(([pr]) => pr), verdict: wanted };
+        if (isLatest()) queue = { prs: found.map(([pr]) => pr), verdict: wanted };
         const none = typed || (filtered && wanted) ? "No match." : "Nothing open here.";
         return [found.length ? found.map(([, card]) => card) : message(none), incomplete(list)];
       },
@@ -684,10 +684,19 @@ function start() {
 
   async function inbox(route) {
     const mine = route.tab === "mine";
+    const isLatest = thisRender();
     const list = await getAll(
       `/rest/api/latest/dashboard/pull-requests?state=OPEN&order=NEWEST&role=${mine ? "AUTHOR" : "REVIEWER"}`,
     );
-    return [inboxTop(route), h("main", null, prFinder(list, !mine)), tabBar("pr")];
+    return [
+      inboxTop(route),
+      h(
+        "main",
+        null,
+        prFinder(list, !mine, () => !mine && isLatest()),
+      ),
+      tabBar("pr"),
+    ];
   }
 
   const commentView = (comment) =>
@@ -858,6 +867,7 @@ function start() {
 
   async function pullRequest(route) {
     const api = prApi(route);
+    const isLatest = thisRender();
     // The page is still useful without one of the lists, as long as it says so.
     const part = (path) =>
       getAll(path).catch((error) => {
@@ -872,7 +882,7 @@ function start() {
     see(api, pr);
     // The list may be older than your review or the merge.
     const here = prHash(route);
-    queue.prs = queue.prs.map((old) => (prHash(refOf(old)) === here ? pr : old));
+    if (isLatest()) queue.prs = queue.prs.map((old) => (prHash(refOf(old)) === here ? pr : old));
     const heading = (name, count, { error }) => [
       h("h2", null, error ? name : `${name} (${count})`),
       error ? failed(error, reload) : null,
@@ -1208,6 +1218,11 @@ function start() {
 
   const views = { inbox, pr: pullRequest, diff: fileDiff, repos, project, repo, search };
   let latest = 0;
+  /** Called at the start of a view, says later whether its page is still the one wanted. */
+  function thisRender() {
+    const mine = latest;
+    return () => mine === latest;
+  }
 
   function paint(nodes) {
     root.replaceChildren(notices, ...nodes);
