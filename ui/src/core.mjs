@@ -220,6 +220,21 @@ export function verdictOf(pr, me) {
   return everyone.find((person) => isUser(person.user, me))?.status ?? null;
 }
 
+/**
+ * The pull request after `hash` in the list you came from: the next one with the verdict that list
+ * was filtered by, or without a filter the next one you have not reviewed. Null when none is left,
+ * undefined when `hash` is not in the list.
+ */
+export function nextPr({ prs, verdict }, hash, me) {
+  const index = prs.findIndex((pr) => prHash(refOf(pr)) === hash);
+  if (index < 0) return undefined;
+  const fits = (pr) => {
+    const mine = verdictOf(pr, me);
+    return verdict ? mine === verdict : mine !== "APPROVED" && mine !== "NEEDS_WORK";
+  };
+  return prs.slice(index + 1).find((pr) => pr.state === "OPEN" && fits(pr)) ?? null;
+}
+
 /** The review buttons that make sense for this person right now, the main one last. */
 export function reviewActions(pr, me) {
   if (pr.state !== "OPEN" || !me || isUser(pr.author.user, me)) return [];

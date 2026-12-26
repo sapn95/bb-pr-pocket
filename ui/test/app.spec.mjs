@@ -774,3 +774,70 @@ it("a search that is still waiting to start leaves the next page's address alone
   await page.waitForTimeout(800);
   expect(await page.evaluate(() => location.hash)).toBe("#/repo/EX/demo/branches");
 });
+
+it("from one pull request to the next, and back to the list", async ({ page, server }) => {
+  const entry = (id, title, status = "UNAPPROVED") => ({ ...reviewed(status), id, title });
+  const list = "/rest/api/latest/dashboard/pull-requests";
+  const others = [
+    entry(8, "Second one"),
+    entry(9, "Done before", "APPROVED"),
+    entry(10, "Last one"),
+  ];
+  server.override[base] = reviewed("UNAPPROVED");
+  server.override[list] = last([reviewed("UNAPPROVED"), ...others]);
+  for (const other of others) {
+    const api = `${repo}/pull-requests/${other.id}`;
+    server.override[api] = other;
+    server.override[`${api}/merge`] = { canMerge: true };
+    for (const part of ["changes", "activities"]) server.override[`${api}/${part}`] = last([]);
+  }
+  const heading = (name) => page.getByRole("heading", { level: 1, name });
+  const next = page.getByRole("link", { name: "Next PR" });
+
+  await server.open();
+  await page.getByText(pr.title).click();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Unapprove" })).toBeVisible();
+  const asked = server.seen.filter((line) => line.includes(list)).length;
+  const depth = await page.evaluate(() => history.length);
+
+  await next.click();
+  await expect(heading("Second one")).toBeVisible();
+  // Going on without a verdict skips what you have already reviewed.
+  await next.click();
+  await expect(heading("Last one")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+  await expect(next).toHaveCount(0);
+  await expect(page.getByText("Next PR")).toBeVisible();
+  expect(server.seen.filter((line) => line.includes(list)).length).toBe(asked);
+  expect(await page.evaluate(() => history.length)).toBe(depth);
+
+  await page.getByRole("link", { name: "Back" }).click();
+  await expect(heading("Pull requests")).toBeVisible();
+});
+
+it("after a merge the next pull request is one tap away", async ({ page, server }) => {
+  const second = { ...reviewed("UNAPPROVED"), id: 8, title: "Second one" };
+  server.override["/rest/api/latest/dashboard/pull-requests"] = last([
+    reviewed("UNAPPROVED"),
+    second,
+  ]);
+  server.override[base] = reviewed("UNAPPROVED");
+  await server.open();
+  await page.getByText(pr.title).click();
+  await expect(page.getByRole("link", { name: "Next PR" })).toBeVisible();
+  server.override[base] = { ...reviewed("UNAPPROVED"), state: "MERGED" };
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(page.getByText("merged", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Next PR" })).toHaveAttribute(
+    "href",
+    "#/pr/EX/demo/8",
+  );
+});
+
+it("a pull request that is not from the inbox has no next one", async ({ page, server }) => {
+  server.override[base] = reviewed("UNAPPROVED");
+  await server.open("#/pr/EX/demo/7");
+  await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+  await expect(page.getByText("Next PR")).toHaveCount(0);
+});

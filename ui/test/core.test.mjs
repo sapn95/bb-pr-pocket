@@ -215,6 +215,31 @@ test("review buttons follow what you have already said", () => {
   assert.deepEqual(labels({ state: "MERGED", reviewers: [person("bob", "APPROVED")] }), []);
 });
 
+test("the next pull request follows the list you came from", () => {
+  const entry = (id, status, state = "OPEN") => ({
+    id,
+    state,
+    reviewers: [{ user: { name: "bob" }, status }],
+    toRef: { repository: { slug: "demo", project: { key: "EX" } } },
+  });
+  const prs = [
+    entry(1, "UNAPPROVED"),
+    entry(2, "APPROVED"),
+    entry(3, "NEEDS_WORK"),
+    entry(4, "UNAPPROVED", "MERGED"),
+    entry(5, "UNAPPROVED"),
+    entry(6, "APPROVED"),
+  ];
+  const after = (id, verdict = null) =>
+    core.nextPr({ prs, verdict }, `#/pr/EX/demo/${id}`, "bob")?.id;
+  assert.equal(after(1), 5);
+  assert.equal(after(3), 5);
+  assert.equal(after(1, "APPROVED"), 2);
+  assert.equal(after(2, "APPROVED"), 6);
+  assert.equal(core.nextPr({ prs, verdict: null }, "#/pr/EX/demo/5", "bob"), null);
+  assert.equal(core.nextPr({ prs, verdict: null }, "#/pr/EX/demo/9", "bob"), undefined);
+});
+
 test("your own verdict, whatever the case of the user name", () => {
   const pr = (reviewers, participants) => ({ reviewers, participants });
   const person = (name, status) => ({ user: { name }, status });
