@@ -4,7 +4,7 @@ Review pull requests from Bitbucket Data Center on your phone.
 
 | To review | Pull request | Changes | Repositories |
 | --- | --- | --- | --- |
-| ![List of pull requests with their build state](docs/images/inbox.png) | ![Description, files, reviewers and the Approve button](docs/images/pull-request.png) | ![Changes in one file](docs/images/diff.png) | ![Recent projects and repositories](docs/images/repositories.png) |
+| ![List of pull requests with their build state](docs/images/inbox.png) | ![Description, files, reviewers and the buttons to approve and merge](docs/images/pull-request.png) | ![Changes in one file](docs/images/diff.png) | ![Recent projects and repositories](docs/images/repositories.png) |
 
 - See what waits for your review, and read the changes.
 - See what you have already said, and show only what you have not reviewed yet.
