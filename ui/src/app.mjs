@@ -14,6 +14,7 @@ import {
   isUser,
   matchesPr,
   mergeBlocks,
+  mergeMessage,
   nextPr,
   parseRoute,
   prApi,
@@ -21,6 +22,7 @@ import {
   projectHash,
   projectsOf,
   refOf,
+  refusal,
   repoApi,
   repoHash,
   retryDelay,
@@ -83,8 +85,8 @@ function start() {
     .tabs { flex: none; display: flex; padding-bottom: env(safe-area-inset-bottom); background: var(--card); border-top: 1px solid var(--line); }
     .tabs a, .tabs > span { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 56px; color: var(--dim); font-size: 12px; text-decoration: none; }
     .tabs a[aria-current] { color: var(--link); font-weight: 600; } .tabs.step a, .tabs.step > span { font-size: 15px; } .tabs.step a { color: var(--link); }
-    .acts { flex-wrap: wrap; gap: 8px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); } .acts p { flex: 1 0 100%; margin: 0; }
-    .acts button, .acts a, .acts > span { flex: 1; min-height: 48px; border: 1px solid var(--edge); border-radius: 6px; background: none; color: var(--fg); font: inherit; cursor: pointer; }
+    .acts { flex-wrap: wrap; gap: 8px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); } .acts p { flex: 1 0 100%; max-height: 40vh; margin: 0; overflow-y: auto; overflow-wrap: anywhere; }
+    .acts button, .acts a, .acts > span { flex: 1; min-height: 48px; padding: 0 4px; border: 1px solid var(--edge); border-radius: 6px; background: none; color: var(--fg); font: inherit; font-size: 15px; white-space: nowrap; cursor: pointer; }
     .acts > span { border-color: var(--line); color: var(--dim); cursor: default; }
     .acts .main { border-color: var(--link); background: var(--link); color: var(--card); font-weight: 600; }
     main { flex: 1; min-height: 0; padding: 0 max(0px, (100% - 900px) / 2) 16px; overflow: hidden auto; overscroll-behavior: contain; }
@@ -247,7 +249,7 @@ function start() {
         const data = isJson ? await response.json() : null;
         if (response.ok && isJson) return data;
         if (response.ok) throw new Failed("The server sent something else than data.", 200);
-        throw new Failed(explain(response.status, data?.errors?.[0]?.message), response.status);
+        throw new Failed(explain(response.status, refusal(data)), response.status);
       } catch (error) {
         if (error instanceof SignedOut) throw error;
         const failure = error instanceof Failed ? error : noAnswer(error);
@@ -308,11 +310,24 @@ function start() {
     }
   }
 
-  /** Merges exactly the version that was checked. The server refuses if it has changed since. */
-  async function merge(route, { version }) {
+  /** The message Bitbucket's own page would fill in, or null where the server has none to offer. */
+  const suggestedMessage = (api) =>
+    request(`${api}/commit-message-suggestion`).then(mergeMessage, (error) => {
+      if (error.status === 404) return null;
+      throw error;
+    });
+
+  /**
+   * Merges exactly the version that was checked. The server refuses if it has changed since.
+   * Merge checks may look at the message, and without one the server takes a bare default.
+   */
+  async function merge(route, { version }, message) {
     const api = prApi(route);
     try {
-      await request(`${api}/merge?version=${version}`, "POST", { version });
+      await request(`${api}/merge?version=${version}`, "POST", {
+        version,
+        ...(message && { message, autoSubject: false }),
+      });
     } catch (error) {
       if (!(error instanceof SignedOut)) throw error;
       // Bitbucket also says 401 to someone who is signed in but may not merge.
@@ -722,24 +737,58 @@ function start() {
     render(false, true);
   }
 
-  function reviewBar(route, pr) {
+  /**
+   * What you can do with a pull request: the bar at the bottom, and the text on the page that says
+   * whether it can be merged and why not. That loads by itself, as it may take long.
+   */
+  function prActions(route, pr) {
+    const api = prApi(route);
     const actions = reviewActions(pr, me);
     const next = nextPr(queue, prHash(route), me);
-    if (!actions.length && !next) return tabBar("pr");
-    const mainNext = actions.some((action) => action.main) ? null : "main";
+    const isOpen = pr.state === "OPEN";
+    if (!isOpen && !next) return { status: null, bar: tabBar("pr") };
+    const decided = !actions.some((action) => action.main);
+    const bar = h("div", { class: "tabs acts", role: "group", "aria-label": "Actions" });
+    const button = (label, main, onclick) =>
+      h("button", { class: main ? "main" : null, onclick }, label);
+    const say = (text, tone) => h("p", { class: tone, role: "status" }, text);
+    const wait = (text) => h("p", { class: "wait", role: "status" }, text);
+    const ask = (...nodes) => bar.replaceChildren(...nodes.flat());
     const onward = next
-      ? h("a", { class: mainNext, href: prHash(refOf(next)), onclick: goOn }, "Next PR")
+      ? h(
+          "a",
+          { class: decided ? "main" : null, href: prHash(refOf(next)), onclick: goOn },
+          "Next PR",
+        )
       : next === null
         ? span("Next PR")
         : null;
-    const bar = h("div", { class: "tabs acts", role: "group", "aria-label": "Your review" });
-    const button = (label, main, onclick) =>
-      h("button", { class: main ? "main" : null, onclick }, label);
-    const say = (text) => h("p", { role: "status" }, text);
-    const wait = (text) => h("p", { class: "wait", role: "status" }, text);
+    const box = h("div", { class: "item merge", role: "group", "aria-label": "Merge" });
+    // Greyed until the server allows it. It keeps its place, so that nothing moves under your thumb.
+    let mergeNode = isOpen ? span("Merge") : null;
+
+    function reset() {
+      ask(
+        actions.map((action) => button(action.label, action.main, () => choose(action))),
+        mergeNode ?? [],
+        onward ?? [],
+      );
+    }
+    function offer(check) {
+      const blocks = mergeBlocks(check);
+      const ready = !blocks.length;
+      box.replaceChildren(
+        ready ? say("Ready to merge", "good") : say("Cannot be merged yet", "bad"),
+        ...blocks.map((why) => say(why)),
+      );
+      const fresh = ready ? button("Merge", decided, confirmMerge) : span("Merge");
+      mergeNode.replaceWith(fresh);
+      mergeNode = fresh;
+      if (next && decided) onward.className = ready ? "" : "main";
+    }
 
     async function send(status) {
-      bar.replaceChildren(wait("Sending …"));
+      ask(wait("Sending …"));
       let started = false;
       try {
         // Nothing is sent once you have left the page.
@@ -756,99 +805,84 @@ function start() {
           ? `${error.message} Reload to see whether your review was saved.`
           : `Not saved: ${why}`;
         if (!here) return report(route, text);
-        bar.replaceChildren(say(text), button("Reload", true, reload));
+        ask(say(text), button("Reload", true, reload));
         return;
       }
       if (bar.isConnected) render();
     }
     function lookAgain() {
-      seen.set(prApi(route), pr.fromRef.latestCommit);
+      seen.set(api, pr.fromRef.latestCommit);
       reload();
     }
     async function choose({ status }) {
       if (status !== "APPROVED") return send(status);
-      if (seen.get(prApi(route)) !== pr.fromRef.latestCommit) {
-        bar.replaceChildren(
+      if (seen.get(api) !== pr.fromRef.latestCommit) {
+        ask(
           say("New commits arrived since you looked. Look at the changes again."),
           button("Cancel", false, reset),
           button("Look again", true, lookAgain),
         );
         return;
       }
-      bar.replaceChildren(wait("Checking the build …"));
+      ask(wait("Checking the build …"));
       // Asked again, because the page may have been open for a while.
       const doubt = buildDoubt(await getBuild(pr, request));
       if (!bar.isConnected) return;
       if (!doubt) return send(status);
-      bar.replaceChildren(
+      ask(
         say(doubt),
         button("Cancel", false, reset),
         button("Approve anyway", true, () => send(status)),
       );
     }
-    function reset() {
-      bar.replaceChildren(
-        ...actions.map((action) => button(action.label, action.main, () => choose(action))),
-        ...(onward ? [onward] : []),
-      );
-    }
-    reset();
-    return bar;
-  }
-
-  /** Whether this can be merged, why not, and the button. It loads by itself, as it may take long. */
-  function mergeBox(route, pr) {
-    if (pr.state !== "OPEN") return null;
-    const api = prApi(route);
-    const box = h("div", { class: "item merge", role: "group", "aria-label": "Merge" });
-    const show = (...nodes) => box.replaceChildren(...nodes.flat());
-    const say = (text, tone) => h("p", { class: tone, role: "status" }, text);
-    const button = (label, onclick) => h("button", { class: "btn", onclick }, label);
-    const again = () => button("Reload", reload);
 
     function refused(error) {
       if (error instanceof SignedOut && signIn()) return;
-      show(say(error instanceof SignedOut ? "Signing in did not work." : error.message), again());
+      const text = error instanceof SignedOut ? "Signing in did not work." : error.message;
+      ask(say(text), button("Reload", true, reload));
     }
-    function offer(check) {
-      const blocks = mergeBlocks(check);
-      if (blocks.length)
-        show(
-          say("Cannot be merged yet", "bad"),
-          blocks.map((why) => say(why)),
-        );
-      else show(say("Ready to merge", "good"), button("Merge", confirm));
-    }
-    async function confirm() {
-      show(waiting("Checking …"));
+    async function confirmMerge() {
+      ask(wait("Checking …"));
       try {
         // Asked again, because the page may have been open for a while.
-        const [now, check, state] = await Promise.all([
+        const [now, check, state, text] = await Promise.all([
           request(api),
           request(`${api}/merge`),
           getBuild(pr, request),
+          suggestedMessage(api),
         ]);
+        if (!bar.isConnected) return;
         if (now.state !== "OPEN" || now.fromRef.latestCommit !== pr.fromRef.latestCommit) {
-          return show(say("This has changed in the meantime."), again());
+          ask(say("This has changed in the meantime."), button("Reload", true, reload));
+          return;
         }
-        if (mergeBlocks(check).length) return offer(check);
+        const blocks = mergeBlocks(check);
+        if (blocks.length) {
+          offer(check);
+          ask(
+            say("Cannot be merged yet", "bad"),
+            blocks.map((why) => say(why)),
+            button("OK", true, reset),
+          );
+          return;
+        }
         const doubt = buildDoubt(state);
-        show(
+        ask(
           doubt ? say(doubt, "bad") : [],
           say(`Merge ${now.fromRef.displayId} into ${now.toRef.displayId}?`),
-          button("Cancel", () => offer(check)),
-          button(doubt ? "Merge anyway" : "Merge now", () => send(now)),
+          button("Cancel", false, reset),
+          button(doubt ? "Merge anyway" : "Merge now", true, () => sendMerge(now, text)),
         );
       } catch (error) {
-        if (box.isConnected) refused(error);
+        if (bar.isConnected) refused(error);
       }
     }
-    async function send(now) {
-      show(waiting("Merging …"));
+    async function sendMerge(now, message) {
+      ask(wait("Merging …"));
       try {
-        await merge(route, now);
+        await merge(route, now, message);
       } catch (error) {
-        const here = box.isConnected;
+        const here = bar.isConnected;
         const signedOut = error instanceof SignedOut;
         if (here && signedOut) return refused(error);
         // Without an answer the merge may have happened all the same.
@@ -856,13 +890,23 @@ function start() {
         const text = unsure
           ? `${error.message} Reload to see whether it was merged.`
           : `Not merged: ${signedOut ? "you are signed out." : error.message}`;
-        return here ? show(say(text), again()) : report(route, text);
+        if (!here) return report(route, text);
+        box.replaceChildren(say(unsure ? "Merge not confirmed" : "The merge was refused", "bad"));
+        ask(say(text), button("Reload", true, reload));
+        return;
       }
-      if (box.isConnected) render();
+      if (bar.isConnected) render();
     }
-    show(waiting("Checking …"));
-    get(`${api}/merge`).then(offer, refused);
-    return [h("h2", null, "Merge"), box];
+
+    reset();
+    if (!isOpen) return { status: null, bar };
+    box.append(waiting("Checking …"));
+    get(`${api}/merge`).then(offer, (error) => {
+      if (error instanceof SignedOut && signIn()) return;
+      const text = error instanceof SignedOut ? "Signing in did not work." : error.message;
+      box.replaceChildren(say(text), h("button", { class: "btn", onclick: reload }, "Reload"));
+    });
+    return { status: [h("h2", null, "Merge"), box], bar };
   }
 
   async function pullRequest(route) {
@@ -888,6 +932,7 @@ function start() {
       error ? failed(error, reload) : null,
     ];
     const threads = threadsOf(activities.values);
+    const { status, bar } = prActions(route, pr);
     const STATUS = { APPROVED: ["good", "✓ Approved"], NEEDS_WORK: ["bad", "Needs work"] };
     return [
       top({
@@ -912,7 +957,7 @@ function start() {
           },
           pr.description ? foldable(rich(pr.description)) : null,
         ),
-        mergeBox(route, pr),
+        status,
         heading("Files", changes.values.length, changes),
         changes.values.map(changeOf).map((change) =>
           item({
@@ -948,7 +993,7 @@ function start() {
         ),
         incomplete(activities),
       ),
-      reviewBar(route, pr),
+      bar,
     ];
   }
 

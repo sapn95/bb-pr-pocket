@@ -257,6 +257,25 @@ export function mergeBlocks({ canMerge, conflicted, vetoes }) {
   return known.length ? known : ["The server does not allow it yet."];
 }
 
+/** Everything the server says about a refusal. A veto carries its reasons apart from the message. */
+export function refusal(data) {
+  const error = data?.errors?.[0];
+  const reasons = (error?.vetoes ?? []).flatMap((veto) => [
+    veto.summaryMessage,
+    veto.detailedMessage,
+  ]);
+  const sentences = [...new Set(reasons.filter(Boolean))].map((why) =>
+    /[.!?]$/.test(why) ? why : `${why}.`,
+  );
+  return sentences.join(" ") || error?.message;
+}
+
+/** The message for a merge, from what the server suggests, or null when it suggests none. */
+export function mergeMessage(suggestion) {
+  if (!suggestion?.title) return null;
+  return [suggestion.title, suggestion.body].filter(Boolean).join("\n\n");
+}
+
 /** What to say before approving or merging, or null when the build is fine or there is none. */
 export const buildDoubt = (state) =>
   ({
