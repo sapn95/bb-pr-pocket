@@ -323,6 +323,48 @@ it("merging asks first, and then the page shows it", async ({ page, server }) =>
   expect(sent).toEqual([`${base}/merge?version=3`]);
 });
 
+it("the merge carries the message that the server suggests", async ({ page, server }) => {
+  const bodies = [];
+  mergeable({ page, server }, ({ json }) => json(200, {}));
+  page.on("request", (request) => {
+    if (request.method() === "POST") bodies.push(request.postDataJSON());
+  });
+  const suggestion = `${base}/commit-message-suggestion`;
+  const merge = async () => {
+    await page.getByRole("button", { name: "Merge" }).click();
+    await page.getByRole("button", { name: "Merge now" }).click();
+  };
+  server.override[suggestion] = { title: "Example (by a bot)", body: "approved by Ann" };
+  await server.open("#/pr/EX/demo/7");
+  await merge();
+  await expect.poll(() => bodies.length).toBe(1);
+  const message = "Example (by a bot)\n\napproved by Ann";
+  expect(bodies[0]).toEqual({ version: 3, message, autoSubject: false });
+
+  // An older server does not know the question, and then its own default has to do.
+  delete server.override[suggestion];
+  server.missing.add(suggestion);
+  await merge();
+  await expect.poll(() => bodies.length).toBe(2);
+  expect(bodies[1]).toEqual({ version: 3 });
+});
+
+it("Merge waits in the bar at the bottom and moves nothing there", async ({ page, server }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  server.override[base] = reviewed("UNAPPROVED");
+  const bar = page.getByRole("group", { name: "Actions" });
+  const approve = bar.getByRole("button", { name: "Approve", exact: true });
+  const hold = held(server, "GET", "/merge");
+  await server.open("#/pr/EX/demo/7");
+  await expect(bar.getByText("Merge")).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Merge" })).toHaveCount(0);
+  const before = await approve.boundingBox();
+  await expect.poll(() => hold.answer !== null).toBe(true);
+  hold.answer(200, { canMerge: true, vetoes: [] });
+  await expect(bar.getByRole("button", { name: "Merge" })).toBeInViewport();
+  expect(await approve.boundingBox()).toEqual(before);
+});
+
 it("what the server vetoes has no merge button", async ({ page, server }) => {
   await server.open("#/pr/EX/demo/7");
   await expect(page.getByText("Needs 1 approval")).toBeVisible();
@@ -340,6 +382,16 @@ it("a commit that came in the meantime stops the merge", async ({ page, server }
 });
 
 for (const [name, answer, text] of [
+  [
+    "a veto",
+    ({ json }) =>
+      json(409, {
+        errors: [
+          { message: "Merging has been vetoed.", vetoes: [{ summaryMessage: "No issue key" }] },
+        ],
+      }),
+    "Not merged: No issue key.",
+  ],
   [
     "a refusal",
     ({ json }) => json(409, { errors: [{ message: "Out of date" }] }),
@@ -366,6 +418,7 @@ for (const [name, answer, text] of [
     await expect(page.getByText("The build failed.")).toBeVisible();
     await page.getByRole("button", { name: "Merge anyway" }).click();
     await expect(page.getByText(text)).toBeVisible();
+    await expect(page.getByText("Ready to merge")).toHaveCount(0);
     await page.waitForTimeout(1000);
     expect(sent).toHaveLength(1);
   });

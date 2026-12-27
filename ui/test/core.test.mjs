@@ -262,6 +262,27 @@ test("what keeps a pull request from being merged", () => {
   );
 });
 
+test("a refusal says why, not only that", () => {
+  const veto = { summaryMessage: "No issue key", detailedMessage: "Commit abc names no issue." };
+  assert.equal(
+    core.refusal({ errors: [{ message: "Vetoed.", vetoes: [veto, veto, {}] }] }),
+    "No issue key. Commit abc names no issue.",
+  );
+  assert.equal(core.refusal({ errors: [{ message: "Out of date", vetoes: [] }] }), "Out of date");
+  assert.equal(core.refusal({ errors: [] }), undefined);
+  assert.equal(core.refusal(null), undefined);
+});
+
+test("the merge takes the message that the server suggests", () => {
+  assert.equal(
+    core.mergeMessage({ title: "Title", body: "approved by Ann" }),
+    "Title\n\napproved by Ann",
+  );
+  assert.equal(core.mergeMessage({ title: "Title", body: "" }), "Title");
+  assert.equal(core.mergeMessage({}), null);
+  assert.equal(core.mergeMessage(null), null);
+});
+
 test("only a build that is not green raises a doubt", () => {
   assert.equal(core.buildDoubt("passed"), null);
   assert.equal(core.buildDoubt("none"), null);
