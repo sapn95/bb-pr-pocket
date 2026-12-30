@@ -15,6 +15,8 @@ final class AccountsUITests: XCTestCase {
     func testAddsSwitchesRenamesAndDeletes() {
         app.launch()
 
+        // On the first screen, before there is any account.
+        expectPrivacyPolicy()
         fill(server: "http://a.invalid", name: "First")
         XCTAssertTrue(app.staticTexts["Enter an https address."].waitForExistence(timeout: patience))
         let server = app.textFields["Bitbucket server"]
@@ -28,6 +30,7 @@ final class AccountsUITests: XCTestCase {
         openList()
         expectChosen("b.invalid")
         XCTAssertFalse(app.buttons["First, a.invalid"].isSelected)
+        expectPrivacyPolicy()
         keepPicture("list")
 
         app.buttons["First, a.invalid"].tap()
@@ -92,6 +95,10 @@ final class AccountsUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: patience))
         let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: row)
         XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: patience), .completed)
+    }
+
+    private func expectPrivacyPolicy() {
+        XCTAssertTrue(app.descendants(matching: .any)["Privacy policy"].firstMatch.waitForExistence(timeout: patience))
     }
 
     private func edit(_ label: String) {
