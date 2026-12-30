@@ -20,8 +20,12 @@ Check these again before you add a library or a service.
 
 ## Age rating
 
-Every answer is "none" or "no", which gives 4+. "Unrestricted web access" is no:
-the app has no address bar, and links to other sites open in the browser.
+Every answer is "none" or "no", which gives 4+. One of them is a judgement:
+"Unrestricted web access" is no, because the app is not made for browsing. It has
+no address bar, and links in its interface open in the browser. But a sign-in
+page may lead to any https address, and such a link opens inside the app. If Apple
+sees that differently, the answer is yes, and the rating goes up
+([definitions](https://developer.apple.com/help/app-store-connect/reference/app-information/age-ratings-values-and-definitions/)).
 
 ## Sign-in information
 
