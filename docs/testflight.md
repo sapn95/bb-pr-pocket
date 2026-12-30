@@ -36,3 +36,5 @@ revoke it in App Store Connect if it ever leaks.
 Run the workflow `ios testflight`, or push a tag such as `ios-v0.3.0`. The tag
 has to match `MARKETING_VERSION` in `ios/project.yml`. The build number comes
 from the run. Then add the testers in App Store Connect.
+
+The way from there to the App Store: [store/ios](../store/ios/README.md).
