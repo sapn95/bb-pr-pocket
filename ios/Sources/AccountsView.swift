@@ -22,17 +22,20 @@ struct AccountsView: View {
     }
 
     private var list: some View {
-        List(accounts.all) { account in
-            HStack {
-                Button { open(account) } label: { row(account) }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(account.id == accounts.current?.id ? .isSelected : [])
-                NavigationLink("Edit") {
-                    AccountForm(accounts: accounts, account: account, open: open, forget: forget)
+        List {
+            ForEach(accounts.all) { account in
+                HStack {
+                    Button { open(account) } label: { row(account) }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(account.id == accounts.current?.id ? .isSelected : [])
+                    NavigationLink("Edit") {
+                        AccountForm(accounts: accounts, account: account, open: open, forget: forget)
+                    }
+                    .accessibilityLabel("Edit \(account.label)")
+                    .fixedSize()
                 }
-                .accessibilityLabel("Edit \(account.label)")
-                .fixedSize()
             }
+            PrivacySection()
         }
         .navigationTitle("Accounts")
         .navigationBarTitleDisplayMode(.inline)
@@ -60,6 +63,15 @@ struct AccountsView: View {
         }
         .frame(minHeight: 44)
         .contentShape(Rectangle())
+    }
+}
+
+/// Apple wants the policy to be easy to find inside the app as well. It opens in the browser.
+private struct PrivacySection: View {
+    var body: some View {
+        Section {
+            Link("Privacy policy", destination: URL(string: "https://github.com/sapn95/bb-pr-pocket/blob/main/PRIVACY.md")!)
+        }
     }
 }
 
@@ -126,6 +138,7 @@ private struct AccountForm: View {
                         }
                 }
             }
+            PrivacySection()
         }
         .disabled(isBusy)
         .navigationBarBackButtonHidden(isBusy)
